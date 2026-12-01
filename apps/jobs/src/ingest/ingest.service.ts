@@ -2,12 +2,15 @@ import { Inject, Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as Sentry from '@sentry/nestjs';
 import {
+  REGISTER_SCHEMES,
   normalizeIdentifier,
   normalizePersonName,
   type IdentifiableType,
+  type IdentifierScheme,
   type InvestorType,
+  type RegisterScheme,
 } from '@repo/api';
-import { Prisma, refreshDirectoryCounts, toJsonValue } from '@repo/db';
+import { Prisma, refreshDirectoryCounts, refreshRegistryOnly, toJsonValue } from '@repo/db';
 import { deriveVerticals } from '@repo/api/domain/vertical-map';
 
 import { PrismaService } from '../prisma/prisma.service';
@@ -44,6 +47,7 @@ import {
   type BindingView,
   type CandidateEvidence,
   type CompanyMatch,
+  type RegisterNumbers,
 } from './company-matcher';
 import { uniqueFundSlug } from './fund-slug';
 import {
@@ -140,11 +144,12 @@ interface MatchIndex {
    *  beside byName rather than inside it so filling a blank country updates
    *  every name the row is listed under at once. */
   countryOf: Map<string, string | null>;
-  /** company id → the Companies House number it holds. A company has exactly
-   *  one, so a row already holding a DIFFERENT number is a different legal
-   *  entity, however alike the names: Costain Limited 00610201 and 01393773
-   *  are two companies, and merging them on a name would be wrong. */
-  companyNumberOf: Map<string, string>;
+  /** company id → the register numbers it holds (REGISTER_SCHEMES: Companies
+   *  House, SIREN, Brønnøysund). A company has exactly one per register, so a
+   *  row already holding a DIFFERENT number is a different legal entity,
+   *  however alike the names: Costain Limited 00610201 and 01393773 are two
+   *  companies, and merging them on a name would be wrong. */
+  registerNumberOf: Map<string, RegisterNumbers>;
   /** Every slug in use, to mint unique ones without extra queries. */
   slugs: Set<string>;
   /** What this run's identifier writes did, reported once at the end. */
@@ -162,6 +167,8 @@ interface MatchStats {
   samples: string[];
   /** Funds whose stored mandate is newer than the incoming snapshot's. */
   fundMandateStale: number;
+  /** `matchOnly` records (a crosswalk source) that matched nothing: skipped. */
+  matchOnlySkipped: number;
 }
 
 function emptyMatchStats(): MatchStats {
@@ -173,6 +180,7 @@ function emptyMatchStats(): MatchStats {
     nameCandidates: 0,
     samples: [],
     fundMandateStale: 0,
+    matchOnlySkipped: 0,
   };
 }
 
@@ -439,17 +447,19 @@ export class IngestService {
         funds += r.funds;
         continue;
       }
+      // A source that needs the crosswalk gets it rebuilt from the live index,
+      // so a number an earlier source in this run wrote (Wikidata P2622, an
+      // Innovate UK grantee, a CORDIS VAT) is known to the register or
+      // crosswalk source that follows it. Any other source fetches BEFORE the
+      // indexes load: a materialising fetch (CORDIS, SBIR) then never shares the
+      // heap with its own parse garbage and the ~450 MB of indexes at once.
+      const records = source.usesKnownIdentifiers
+        ? await source.fetch({ ...opts, knownIdentifiers: knownIdentifiers(await lazy.company()) })
+        : await source.fetch(opts);
       const index = await lazy.company();
       const investorIndex = await lazy.investor();
       const personIndex = await lazy.person();
       const fundIndex = await lazy.fund();
-      // Rebuilt per source from the live index, so a number an earlier source
-      // in this run wrote (Wikidata P2622, an Innovate UK grantee) is known to
-      // the register source that follows it.
-      const records = await source.fetch({
-        ...opts,
-        knownCompanyNumbers: knownCompanyNumbers(index),
-      });
       processed += records.length;
       let done = 0;
       for (const record of records) {
@@ -578,9 +588,12 @@ export class IngestService {
     const total = (o: Record<string, number>) => Object.values(o).reduce((a, b) => a + b, 0);
     const held = total(m.held);
     const conflicts = total(m.conflicts);
-    if (held + conflicts + m.childOwnerClashes + m.roundBindingConflicts + m.nameCandidates === 0) return;
+    if (held + conflicts + m.childOwnerClashes + m.roundBindingConflicts + m.nameCandidates + m.matchOnlySkipped === 0) {
+      return;
+    }
     this.logger.log(
       `Company identity: ${held} records held ${JSON.stringify(m.held)}, ${conflicts} conflicts ${JSON.stringify(m.conflicts)}, ` +
+        `${m.matchOnlySkipped} match-only records matched nothing (skipped), ` +
         `${m.childOwnerClashes} held for a round/holding owned by another company, ` +
         `${m.roundBindingConflicts} deals skipped (bound round gone), ${m.nameCandidates} name twins proposed for review`,
     );
@@ -605,6 +618,15 @@ export class IngestService {
     } catch (err) {
       this.logger.error(`Directory count refresh failed: ${String(err)}`);
       Sentry.captureException(err, { tags: { ingest: 'directory-counts' } });
+    }
+    // Same contract: a run can create register-only companies or lift one with
+    // a round, so the sitemap/indexing flag is recomputed — never failing the run.
+    try {
+      const flagged = await refreshRegistryOnly(this.prisma);
+      this.logger.log(`Registry-only flag: ${flagged} companies updated`);
+    } catch (err) {
+      this.logger.error(`Registry-only refresh failed: ${String(err)}`);
+      Sentry.captureException(err, { tags: { ingest: 'registry-only' } });
     }
   }
 
@@ -661,7 +683,13 @@ export class IngestService {
     };
 
     const stats = this.stats;
-    for await (const batch of source.stream!(opts) as AsyncIterable<SourceBatch>) {
+    // A register stream keeps every number we already hold whatever its size
+    // filter, so it needs the crosswalk up front (the company index it loads
+    // here is the one its record batches write against anyway).
+    const streamOpts: FetchOptions = source.usesKnownIdentifiers
+      ? { ...opts, knownIdentifiers: knownIdentifiers(await lazy.company()) }
+      : opts;
+    for await (const batch of source.stream!(streamOpts) as AsyncIterable<SourceBatch>) {
       batches++;
       // Load only what this batch writes against.
       const has = (xs?: unknown[]) => (xs?.length ?? 0) > 0;
@@ -884,13 +912,14 @@ export class IngestService {
       bindings: await this.loadBindings(survivorOf),
       survivorOf,
       countryOf: new Map(),
-      companyNumberOf: new Map(),
+      registerNumberOf: new Map(),
       slugs: new Set(),
       identifiers: emptyCounts(),
     };
     for (const [key, id] of index.byIdentifier) {
-      if (key.startsWith(COMPANY_NUMBER_PREFIX)) {
-        index.companyNumberOf.set(id, key.slice(COMPANY_NUMBER_PREFIX.length));
+      const register = registerOfKey(key);
+      if (register) {
+        noteRegisterNumber(index.registerNumberOf, id, register.scheme, register.value);
       } else if (key.startsWith(DOMAIN_PREFIX)) {
         addHolder(index.domainHolders, key.slice(DOMAIN_PREFIX.length), id);
       }
@@ -2300,7 +2329,7 @@ export class IngestService {
     index: {
       byIdentifier: Map<string, string>;
       identifiers: IdentifierCounts;
-      companyNumberOf?: Map<string, string>;
+      registerNumberOf?: Map<string, RegisterNumbers>;
       domainHolders?: Map<string, string | string[]>;
     },
   ): Promise<void> {
@@ -2325,11 +2354,9 @@ export class IngestService {
       }
       // 'conflict' too: the row now claims this number even though another
       // row holds it in the crosswalk, and must not attract a third.
-      if (scheme === 'COMPANIES_HOUSE' && index.companyNumberOf && outcome !== 'skipped') {
+      if (isRegisterScheme(scheme) && index.registerNumberOf && outcome !== 'skipped') {
         const normalized = normalizeIdentifier(scheme, value);
-        if (normalized && !index.companyNumberOf.has(entityId)) {
-          index.companyNumberOf.set(entityId, normalized);
-        }
+        if (normalized) noteRegisterNumber(index.registerNumberOf, entityId, scheme, normalized);
       }
     }
   }
@@ -2365,7 +2392,7 @@ export class IngestService {
       legalHits,
       recordHits,
       domainHolders,
-      companyNumber: recordCompanyNumber(c.identifiers),
+      registerNumbers: recordRegisterNumbers(c.identifiers),
       candidates,
     });
   }
@@ -2383,7 +2410,7 @@ export class IngestService {
         where: {
           entityType: 'company',
           entityId: { in: ids },
-          scheme: { in: [...RECORD_ID_SCHEMES, 'COMPANIES_HOUSE'] },
+          scheme: { in: [...RECORD_ID_SCHEMES, ...REGISTER_SCHEMES] },
         },
         select: { entityId: true, scheme: true, value: true },
       }),
@@ -2404,8 +2431,7 @@ export class IngestService {
         externalId: row.externalId,
         recordIds,
         unresolvedAliases,
-        companyNumber:
-          mine.find((i) => i.scheme === 'COMPANIES_HOUSE')?.value ?? index.companyNumberOf.get(row.id) ?? null,
+        registerNumbers: candidateRegisterNumbers(mine, index.registerNumberOf.get(row.id)),
         countryCode: row.countryCode ?? null,
       });
     }
@@ -2508,6 +2534,13 @@ export class IngestService {
     const key = `${r.source}:${r.companyExternalId}`;
     const c = r.company;
     const decision = await this.matchCompany(r, index);
+
+    // A crosswalk record (GLEIF) only ever attaches to a row we hold: nothing
+    // is created, no name twin proposed. Conflicts and holds still count below.
+    if (decision.kind === 'create' && r.matchOnly) {
+      this.matchStats.matchOnlySkipped++;
+      return null;
+    }
 
     if (decision.kind === 'conflict' || decision.kind === 'hold') {
       const bucket = decision.kind === 'conflict' ? this.matchStats.conflicts : this.matchStats.held;
@@ -2814,23 +2847,73 @@ function isUndisclosedPlace(hq: string | null | undefined): boolean {
   return !hq?.trim() || hq.trim() === 'Undisclosed';
 }
 
-const COMPANY_NUMBER_PREFIX = 'COMPANIES_HOUSE:';
 const DOMAIN_PREFIX = 'DOMAIN:';
 
-/** The record's own Companies House number, normalized, or null. */
-function recordCompanyNumber(identifiers: SourceIdentifier[] | undefined): string | null {
-  const raw = identifiers?.find((i) => i.scheme === 'COMPANIES_HOUSE')?.value;
-  return raw ? normalizeIdentifier('COMPANIES_HOUSE', raw) : null;
+const REGISTER_SET: ReadonlySet<string> = new Set(REGISTER_SCHEMES);
+const isRegisterScheme = (scheme: string): scheme is RegisterScheme => REGISTER_SET.has(scheme);
+
+/** `${scheme}:${value}` → the register scheme and value, or null for any other scheme. */
+function registerOfKey(key: string): { scheme: RegisterScheme; value: string } | null {
+  const colon = key.indexOf(':');
+  const scheme = key.slice(0, colon);
+  return colon > 0 && isRegisterScheme(scheme) ? { scheme, value: key.slice(colon + 1) } : null;
+}
+
+/** Record a row's register number; the first value per scheme wins. */
+function noteRegisterNumber(
+  map: Map<string, RegisterNumbers>,
+  id: string,
+  scheme: RegisterScheme,
+  value: string,
+): void {
+  const held = map.get(id);
+  if (!held) map.set(id, { [scheme]: value });
+  else if (!held[scheme]) held[scheme] = value;
+}
+
+/** The record's own register numbers, normalized (first per scheme). */
+function recordRegisterNumbers(identifiers: SourceIdentifier[] | undefined): RegisterNumbers {
+  const out: RegisterNumbers = {};
+  for (const { scheme, value } of identifiers ?? []) {
+    if (!isRegisterScheme(scheme) || out[scheme]) continue;
+    const normalized = normalizeIdentifier(scheme, value);
+    if (normalized) out[scheme] = normalized;
+  }
+  return out;
+}
+
+/** A candidate's register numbers: its stored identifiers, then what this run
+ *  noted in the index (a 'conflict' write claims a number without storing it). */
+function candidateRegisterNumbers(
+  stored: { scheme: string; value: string }[],
+  noted: RegisterNumbers | undefined,
+): RegisterNumbers {
+  const out: RegisterNumbers = {};
+  for (const { scheme, value } of stored) {
+    if (isRegisterScheme(scheme) && !out[scheme]) out[scheme] = value;
+  }
+  for (const scheme of REGISTER_SCHEMES) {
+    if (!out[scheme] && noted?.[scheme]) out[scheme] = noted[scheme];
+  }
+  return out;
 }
 
 // Re-exported: the merge detector imports the rule from here.
 export { countriesCompatible } from './company-matcher';
 
-/** Companies House numbers already held, read off the identifier index. */
-function knownCompanyNumbers(index: MatchIndex): Set<string> {
-  const out = new Set<string>();
+/** The schemes a register or crosswalk source asks about: every register plus LEI. */
+const KNOWN_IDENTIFIER_SCHEMES: readonly IdentifierScheme[] = [...REGISTER_SCHEMES, 'LEI'];
+
+/** Register numbers and LEIs already held on company rows, read off the
+ *  identifier index — so a register source keeps a company we hold whatever
+ *  its size filter, and the crosswalk keeps only rows that can match. */
+export function knownIdentifiers(index: {
+  byIdentifier: Map<string, string>;
+}): Map<IdentifierScheme, Set<string>> {
+  const out = new Map<IdentifierScheme, Set<string>>(KNOWN_IDENTIFIER_SCHEMES.map((s) => [s, new Set<string>()]));
   for (const key of index.byIdentifier.keys()) {
-    if (key.startsWith(COMPANY_NUMBER_PREFIX)) out.add(key.slice(COMPANY_NUMBER_PREFIX.length));
+    const colon = key.indexOf(':');
+    out.get(key.slice(0, colon) as IdentifierScheme)?.add(key.slice(colon + 1));
   }
   return out;
 }
@@ -2867,10 +2950,20 @@ const LEGAL_SUFFIXES = new Set([
   'cic',
   'sa',
   'sas',
+  'sasu',
+  'sarl',
+  'eurl',
+  'srl',
   'ag',
   'gmbh',
   'bv',
   'nv',
+  'aps',
+  'asa',
+  'as',
+  'ab',
+  'oy',
+  'oyj',
 ]);
 
 /** The BROAD company-name key: accents folded, lowercase, punctuation stripped

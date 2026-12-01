@@ -61,6 +61,10 @@ describe('keepReason', () => {
     expect(keepReason(row({ CompanyStatus: 'In Administration' }), known)).toBe('known');
   });
 
+  it('a slice company we already hold (our own row) stays slice, so its stage never flips to Seed', () => {
+    expect(keepReason(row(), new Set(['05002194']))).toBe('slice');
+  });
+
   it('matches a known number however the register pads it', () => {
     expect(keepReason(row({ CompanyNumber: '5002194', 'Accounts.AccountCategory': 'DORMANT' }), new Set(['05002194']))).toBe(
       'known',

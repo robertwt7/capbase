@@ -1,7 +1,7 @@
 import { normalizeIdentifier, type Stage } from '@repo/api';
 
 import type { CsvRow } from '../../util/csv';
-import { titleCaseFirm } from '../../util/text';
+import { titleCaseFirm, titleCasePlace as titleCase } from '../../util/text';
 import type { NormalizedRecord } from '../ingestion-source';
 import { sectorFromSic } from './sic-sector';
 
@@ -28,14 +28,17 @@ export type KeepReason = 'known' | 'slice';
 /**
  * Why to keep a register row, or null to skip it.
  *
- * `known` beats every filter: a number we already hold (an Innovate UK grantee,
- * a Wikidata company's P2622) is enriched whatever its size or status, because
- * the row exists on our side already and the register is its best source.
+ * A number we already hold (an Innovate UK grantee, a Wikidata company's
+ * P2622) is kept whatever its size or status, because the row exists on our
+ * side already and the register is its best source. The size slice is tested
+ * FIRST, though: the known set includes this source's own rows from the last
+ * run, and reading those as `known` would turn every large company's stage
+ * from Late stage into Seed on the next run (the reason decides the stage,
+ * and an own-key update writes it).
  */
 export function keepReason(row: CsvRow, known: ReadonlySet<string>): KeepReason | null {
   const number = normalizeIdentifier('COMPANIES_HOUSE', row.CompanyNumber ?? '');
   if (!number) return null;
-  if (known.has(number)) return 'known';
   if (
     SIZE_SLICE_ACCOUNTS.has((row['Accounts.AccountCategory'] ?? '').trim()) &&
     (row.CompanyStatus ?? '').trim().startsWith('Active') &&
@@ -43,6 +46,7 @@ export function keepReason(row: CsvRow, known: ReadonlySet<string>): KeepReason 
   ) {
     return 'slice';
   }
+  if (known.has(number)) return 'known';
   return null;
 }
 
@@ -50,15 +54,6 @@ export function keepReason(row: CsvRow, known: ReadonlySet<string>): KeepReason 
 function registerDate(raw: string | undefined): string | null {
   const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((raw ?? '').trim());
   return m ? `${m[3]}-${m[2]}-${m[1]}` : null;
-}
-
-/** Title-case a post town ("MILTON KEYNES" → "Milton Keynes"); towns carry no
- *  legal-form tokens, so the firm rules would only get in the way. */
-function titleCase(s: string): string {
-  return s
-    .trim()
-    .toLowerCase()
-    .replace(/(^|[\s\-'(])([a-z])/g, (_, sep: string, ch: string) => sep + ch.toUpperCase());
 }
 
 /** SIC texts with their "NNNNN - " prefix stripped; "None Supplied" dropped. */

@@ -253,10 +253,13 @@ const shuffled = <T>(items: readonly T[], random = Math.random): T[] => {
 const hasProse = (row: { oneLiner: string; description: string }): boolean =>
   row.oneLiner !== '' || row.description !== '';
 
-/** Every public-record company, plus partner-only companies with public prose.
- *  The detail response's `indexable` applies the same rule. */
+/** Every public-record company, plus partner-only companies with public prose —
+ *  minus thin register-only profiles (`registryOnly`: a Companies House /
+ *  SIRENE / Brønnøysund row holding nothing else). The detail response's
+ *  `indexable` applies the same rule. */
 const SITEMAP_COMPANY = {
   ...PUBLIC_COMPANY,
+  registryOnly: false,
   OR: [{ partnerOnly: false }, { oneLiner: { not: '' } }, { description: { not: '' } }],
 } satisfies Prisma.CompanyWhereInput;
 
@@ -772,7 +775,7 @@ export class CompaniesService {
         gate,
         latestRound: null,
         citations: [],
-        indexable: hasProse(row),
+        indexable: hasProse(row) && !row.registryOnly,
         representation: null,
         viewerClaim: null,
         verticalSources: [],
@@ -812,7 +815,7 @@ export class CompaniesService {
       gate,
       latestRound,
       citations,
-      indexable: !row.partnerOnly || hasProse(row),
+      indexable: (!row.partnerOnly || hasProse(row)) && !row.registryOnly,
       ...representationOf(claims, viewer?.id),
       verticalSources: verticalSourcesOf(company, row),
     };

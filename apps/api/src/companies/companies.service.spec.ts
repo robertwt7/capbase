@@ -69,6 +69,7 @@ function dbCompany(overrides: Record<string, unknown> = {}) {
     primarySector: 'Fintech',
     partnerFields: [] as string[],
     partnerOnly: false,
+    registryOnly: false,
     rounds: [makeRound(1), makeRound(2), makeRound(3), makeRound(4)],
     people: [makePerson(1), makePerson(2), makePerson(3)],
     investors: [] as Record<string, unknown>[],
@@ -410,6 +411,17 @@ describe('CompaniesService.getCompanyDetail (contribution gating)', () => {
       expect((await service.getCompanyDetail('helia', user)).indexable).toBe(indexable);
     });
 
+    it.each([
+      [false, false, true],
+      [false, true, false],
+      [true, false, true],
+      [true, true, false],
+    ])('a register-only profile is noindex (partnerOnly %s, registryOnly %s)', async (partnerOnly, registryOnly, indexable) => {
+      build(dbCompany({ partnerOnly, registryOnly, oneLiner: 'A lead', description: 'An about' }));
+      expect((await service.getCompanyDetail('helia')).indexable).toBe(indexable);
+      expect((await service.getCompanyDetail('helia', user)).indexable).toBe(indexable);
+    });
+
     it('never gives a signed-in viewer the stub', async () => {
       build({ ...partnerCompany(), partnerOnly: true });
       const res = await service.getCompanyDetail('helia', user);
@@ -456,8 +468,9 @@ describe('CompaniesService.listSlugs (sitemap feed)', () => {
     const entries = await service.listSlugs();
 
     expect(findMany).toHaveBeenCalledWith({
-      // Partner-only companies with public prose are indexable too.
-      where: { moderationStatus: 'APPROVED', mergedIntoId: null, OR: [{ partnerOnly: false }, { oneLiner: { not: '' } }, { description: { not: '' } }] },
+      // Partner-only companies with public prose are indexable too; thin
+      // register-only profiles are not.
+      where: { moderationStatus: 'APPROVED', mergedIntoId: null, registryOnly: false, OR: [{ partnerOnly: false }, { oneLiner: { not: '' } }, { description: { not: '' } }] },
       select: { slug: true, updatedAt: true },
       orderBy: { slug: 'asc' },
       skip: 0,

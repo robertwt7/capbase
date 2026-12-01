@@ -25,6 +25,9 @@ const SCHEME_LABELS: Record<IdentifierScheme, string> = {
   UEI: 'SAM UEI',
   DUNS: 'DUNS',
   COMPANIES_HOUSE: 'Companies House',
+  PIC: 'EU PIC',
+  SIREN: 'SIREN',
+  BRREG: 'Org. number',
   DOMAIN: 'Domain',
   // Never rendered: the API drops the scheme from every response.
   PARTNER: 'Partner',
@@ -41,6 +44,9 @@ const SCHEME_TITLES: Record<IdentifierScheme, string> = {
   UEI: 'SAM.gov Unique Entity ID — the federal contractor identity',
   DUNS: 'Dun & Bradstreet number',
   COMPANIES_HOUSE: 'UK Companies House company number — the company on the UK register',
+  PIC: 'EU Participant Identification Code — the organisation in EU research programmes',
+  SIREN: 'French SIREN — the company in the INSEE Sirene register',
+  BRREG: 'Norwegian organisation number — the entity in the Brønnøysund registers',
   DOMAIN: 'Primary web domain',
   PARTNER: 'Partner record',
 };

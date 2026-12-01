@@ -79,3 +79,73 @@ describe('parseCsv', () => {
     expect(parseCsv(SAMPLE)).toEqual(EXPECTED);
   });
 });
+
+describe('createCsvParser options', () => {
+  it('reads a `;`-delimited file, with a quoted `;` inside a field', () => {
+    const rows: CsvRow[] = [];
+    const parser = createCsvParser((row) => rows.push(row), { delimiter: ';' });
+    parser.write('"projectID";"name";"ecContribution"\n"101";"Acme; Sons SAS";"1000.5"\n"102";"B, C";""\n');
+    parser.end();
+    expect(rows).toEqual([
+      { projectID: '101', name: 'Acme; Sons SAS', ecContribution: '1000.5' },
+      { projectID: '102', name: 'B, C', ecContribution: '' },
+    ]);
+  });
+
+  it('keeps `;` across chunk boundaries too', () => {
+    const text = '"a";"b"\n"1;2";"3"\n';
+    for (const size of [1, 2, 3, 5]) {
+      const rows: CsvRow[] = [];
+      const parser = createCsvParser((row) => rows.push(row), { delimiter: ';' });
+      for (let i = 0; i < text.length; i += size) parser.write(text.slice(i, i + size));
+      parser.end();
+      expect(rows).toEqual([{ a: '1;2', b: '3' }]);
+    }
+  });
+
+  it('materialises only the requested columns', () => {
+    const rows: CsvRow[] = [];
+    const parser = createCsvParser((row) => rows.push(row), { columns: ['a', 'c'] });
+    parser.write('a,b,c\n1,2,3\n');
+    parser.end();
+    expect(rows).toEqual([{ a: '1', c: '3' }]);
+  });
+
+  it('hands the header to onHeader before any row, which may refuse the file', () => {
+    const seen: string[][] = [];
+    const parser = createCsvParser(() => undefined, { onHeader: (k) => seen.push(k) });
+    parser.write(' a ,b\n1,2\n');
+    parser.end();
+    expect(seen).toEqual([['a', 'b']]);
+
+    const refusing = createCsvParser(() => undefined, {
+      onHeader: () => {
+        throw new Error('missing column');
+      },
+    });
+    expect(() => refusing.write('a,b\n')).toThrow('missing column');
+  });
+
+  it('reads an under-escaped quote as a literal, so the next field still parses', () => {
+    // `"5" display"` has one stray quote too many; a parser that reopens quoting
+    // on it would read every later delimiter and newline as field content.
+    const rows: CsvRow[] = [];
+    const parser = createCsvParser((row) => rows.push(row), { delimiter: ';' });
+    parser.write('"id";"title";"start"\n"1";"A "5" display" panel";"2010-01-01"\n"2";"Plain";"2011-02-02"\n');
+    parser.end();
+    expect(rows).toEqual([
+      // What Python's csv reads too: the closing quote ends quoting, the rest is literal.
+      { id: '1', title: 'A 5" display" panel"', start: '2010-01-01' },
+      { id: '2', title: 'Plain', start: '2011-02-02' },
+    ]);
+  });
+
+  it('keeps a mid-field quote in an unquoted field literal', () => {
+    expect(parseCsv('a,b\nsay "hi",2\n')).toEqual([{ a: 'say "hi"', b: '2' }]);
+  });
+
+  it('rejects an unusable delimiter', () => {
+    expect(() => createCsvParser(() => undefined, { delimiter: '"' })).toThrow();
+    expect(() => createCsvParser(() => undefined, { delimiter: ';;' })).toThrow();
+  });
+});

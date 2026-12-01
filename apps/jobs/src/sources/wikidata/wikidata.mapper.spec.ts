@@ -346,6 +346,21 @@ describe('mapWikidata identifiers', () => {
     ]);
   });
 
+  it('collects the SIREN (P1616), organisation number (P2333) and PIC (P5785)', () => {
+    const r = mapWikidata(
+      bundle({
+        details: [{ ...STRIPE_DETAILS, siren: lit('552081317'), orgnr: lit('923609016'), pic: lit('999999999') }],
+      }),
+    )[0]!;
+    expect(r.company.identifiers).toEqual(
+      expect.arrayContaining([
+        { scheme: 'SIREN', value: '552081317' },
+        { scheme: 'BRREG', value: '923609016' },
+        { scheme: 'PIC', value: '999999999' },
+      ]),
+    );
+  });
+
   it('collects the Companies House number (P2622)', () => {
     const r = mapWikidata(bundle({ details: [{ ...STRIPE_DETAILS, chNumber: lit('02557590') }] }))[0]!;
     expect(r.company.identifiers).toContainEqual({ scheme: 'COMPANIES_HOUSE', value: '02557590' });

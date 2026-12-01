@@ -36,7 +36,7 @@ import {
   toJsonValue,
   type RevisableType,
 } from '../provenance/revision.util';
-import { refreshCountsSafely } from './directory-counts';
+import { refreshCountsSafely, refreshRegistryOnlySafely } from './directory-counts';
 import {
   DEFAULT_REJECTION_REASON,
   loadSubmissionNotice,
@@ -802,6 +802,8 @@ export class AdminService {
     // already in order. Both directions: an approved row can be re-rejected.
     const counts = mergeScopes(countsBefore, await this.countScope(type, id));
     if (counts) await refreshCountsSafely(this.prisma, counts, this.logger);
+    const company = await this.companyOf(type, id);
+    if (company) await refreshRegistryOnlySafely(this.prisma, [company], this.logger);
     // Only once the decision has committed — and never awaited, so mail being
     // slow or down can't hold up, fail or roll back the moderation.
     if (shouldNotify(notice, status)) this.notifySubmitter(notice, status, note);
@@ -823,6 +825,32 @@ export class AdminService {
       }
       case 'company':
         return { companyIds: [id] };
+      default:
+        return null;
+    }
+  }
+
+  /** The company a reviewable row belongs to (its registry-only flag may move),
+   *  or null for an investor-firm edit. */
+  private async companyOf(type: ReviewableType, id: string): Promise<string | null> {
+    const where = { where: { id }, select: { companyId: true } } as const;
+    switch (type) {
+      case 'company':
+        return id;
+      case 'proposal':
+        return (await this.prisma.changeProposal.findUnique(where))?.companyId ?? null;
+      case 'round':
+        return (await this.prisma.fundingRound.findUnique(where))?.companyId ?? null;
+      case 'person':
+        return (await this.prisma.personRole.findUnique(where))?.companyId ?? null;
+      case 'investor':
+        return (await this.prisma.investorHolding.findUnique(where))?.companyId ?? null;
+      case 'acquisition':
+        return (await this.prisma.acquisitionDeal.findUnique(where))?.companyId ?? null;
+      case 'exit':
+        return (await this.prisma.exitEvent.findUnique(where))?.companyId ?? null;
+      case 'diversity':
+        return (await this.prisma.diversitySignal.findUnique(where))?.companyId ?? null;
       default:
         return null;
     }

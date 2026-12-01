@@ -10,6 +10,7 @@ import {
 } from './ingest.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type {
+  FetchOptions,
   IngestionSource,
   NormalizedFund,
   NormalizedInvestorFirm,
@@ -2010,6 +2011,95 @@ describe('IngestService name twins and countries', () => {
     expect(prisma.company.create).toHaveBeenCalledTimes(1);
   });
 
+  /** A French register record (SIRENE) with a SIREN, used by the EU register cases. */
+  function fr(siren: string, company: Partial<NormalizedRecord['company']> = {}): NormalizedRecord {
+    return record({
+      source: 'SIRENE',
+      companyExternalId: siren,
+      company: {
+        name: 'Acme SAS',
+        hq: 'Paris, France',
+        foundedYear: 2001,
+        industry: [],
+        stage: 'Late stage',
+        totalRaisedUsd: 0,
+        countryCode: 'FR',
+        domain: 'acme.fr',
+        websiteUrl: 'https://acme.fr',
+        identifiers: [{ scheme: 'SIREN', value: siren }],
+        ...company,
+      },
+    });
+  }
+
+  it('creates rather than enriching the domain holder when it holds a different SIREN', async () => {
+    const prisma = mockPrisma(
+      [companyRow({ id: 'c-fr', name: 'Other SAS', domain: 'acme.fr', countryCode: 'FR' })],
+      [],
+      [],
+      [{ scheme: 'SIREN', value: '552081317', entityType: 'company', entityId: 'c-fr', source: 'X' }],
+    );
+    const svc = serviceWith(prisma, [fr('319632790')]);
+    await svc.run(RUN);
+
+    expect(prisma.company.update).not.toHaveBeenCalled();
+    expect(prisma.company.create).toHaveBeenCalledTimes(1);
+  });
+
+  it('holds a record whose LEI names a row holding a different SIREN (conflict)', async () => {
+    const LEI = 'HWUPKR0MPOU8FGXBT394';
+    const prisma = mockPrisma(
+      [companyRow({ id: 'c-fr', name: 'Other SAS', countryCode: 'FR' })],
+      [],
+      [],
+      [
+        { scheme: 'SIREN', value: '552081317', entityType: 'company', entityId: 'c-fr', source: 'X' },
+        { scheme: 'LEI', value: LEI, entityType: 'company', entityId: 'c-fr', source: 'X' },
+      ],
+    );
+    const svc = serviceWith(prisma, [
+      fr('319632790', {
+        domain: undefined,
+        identifiers: [
+          { scheme: 'SIREN', value: '319632790' },
+          { scheme: 'LEI', value: LEI },
+        ],
+      }),
+    ]);
+    await svc.run(RUN);
+
+    expect(prisma.company.update).not.toHaveBeenCalled();
+    expect(prisma.company.create).not.toHaveBeenCalled();
+    expect(svc.identityStats().conflicts).toEqual({ 'company-number-differs': 1 });
+  });
+
+  it('a match-only record that matches nothing writes nothing and is counted', async () => {
+    const prisma = mockPrisma([companyRow({ id: 'c-any', name: 'Acme', countryCode: null })]);
+    const svc = serviceWith(prisma, [{ ...fr('319632790'), source: 'GLEIF', matchOnly: true }]);
+    await svc.run(RUN);
+
+    expect(prisma.company.create).not.toHaveBeenCalled();
+    expect(prisma.company.update).not.toHaveBeenCalled();
+    expect(prisma.candidates).toHaveLength(0);
+    expect(prisma.entityIdentifier.create).not.toHaveBeenCalled();
+    expect(svc.identityStats().matchOnlySkipped).toBe(1);
+  });
+
+  it('a match-only record enriches the row its identifier names', async () => {
+    const prisma = mockPrisma(
+      [companyRow({ id: 'c-fr', name: 'Acme', countryCode: null })],
+      [],
+      [],
+      [{ scheme: 'SIREN', value: '319632790', entityType: 'company', entityId: 'c-fr', source: 'X' }],
+    );
+    const svc = serviceWith(prisma, [{ ...fr('319632790'), source: 'GLEIF', matchOnly: true }]);
+    await svc.run(RUN);
+
+    expect(prisma.company.create).not.toHaveBeenCalled();
+    expect(prisma.company.update.mock.calls[0]![0].where).toEqual({ id: 'c-fr' });
+    expect(svc.identityStats().matchOnlySkipped).toBe(0);
+  });
+
   it('keeps two same-named records with different numbers apart within one run', async () => {
     const prisma = mockPrisma();
     let n = 0;
@@ -2037,24 +2127,46 @@ describe('IngestService name twins and countries', () => {
     expect(prisma.candidates).toHaveLength(0);
   });
 
-  it('passes the Companies House numbers already held to every source', async () => {
+  it('passes the register numbers and LEIs already held to a source that asks', async () => {
     const prisma = mockPrisma(
       [companyRow({ id: 'c-1' })],
       [],
       [],
-      [{ scheme: 'COMPANIES_HOUSE', value: '05002194', entityType: 'company', entityId: 'c-1', source: 'X' }],
+      [
+        { scheme: 'COMPANIES_HOUSE', value: '05002194', entityType: 'company', entityId: 'c-1', source: 'X' },
+        { scheme: 'SIREN', value: '319632790', entityType: 'company', entityId: 'c-1', source: 'X' },
+        { scheme: 'WIKIDATA', value: 'Q1', entityType: 'company', entityId: 'c-1', source: 'X' },
+      ],
     );
-    let seen: ReadonlySet<string> | undefined;
+    let seen: FetchOptions['knownIdentifiers'];
     const source: IngestionSource = {
       name: 'STUB',
+      usesKnownIdentifiers: true,
       fetch: async (opts) => {
-        seen = opts.knownCompanyNumbers;
+        seen = opts.knownIdentifiers;
         return [];
       },
     };
     await new IngestService(prisma as unknown as PrismaService, [source], config()).run(RUN);
 
-    expect([...(seen ?? [])]).toEqual(['05002194']);
+    expect([...(seen?.get('COMPANIES_HOUSE') ?? [])]).toEqual(['05002194']);
+    expect([...(seen?.get('SIREN') ?? [])]).toEqual(['319632790']);
+    expect([...(seen?.get('BRREG') ?? [])]).toEqual([]);
+    expect(seen?.has('WIKIDATA')).toBe(false);
+  });
+
+  it('builds no crosswalk for a source that does not ask', async () => {
+    const prisma = mockPrisma();
+    let seen: FetchOptions['knownIdentifiers'] | 'unset' = 'unset';
+    const source: IngestionSource = {
+      name: 'STUB',
+      fetch: async (opts) => {
+        seen = opts.knownIdentifiers;
+        return [];
+      },
+    };
+    await new IngestService(prisma as unknown as PrismaService, [source], config()).run(RUN);
+    expect(seen).toBeUndefined();
   });
 });
 

@@ -19,3 +19,4 @@ export * from './generated/prisma/client';
 // Prisma-typed helpers shared by every app that writes through the client.
 export { toJsonValue, type JsonColumnValue } from './json';
 export { refreshDirectoryCounts, type DirectoryCountScope } from './directory-counts';
+export { refreshRegistryOnly, REGISTRY_SOURCES, REGISTRY_ONLY_SCHEMES, type RegistryOnlyScope } from './registry-only';

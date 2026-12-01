@@ -23,6 +23,14 @@ export type IdentifierScheme =
   | 'DUNS'
   /** UK Companies House company number (CRN), e.g. 05002194 or SC123456. */
   | 'COMPANIES_HOUSE'
+  /** EU Participant Identification Code (CORDIS / Funding & Tenders), 9 digits.
+   *  Not one-per-company (an entity can be registered twice), so it never carries
+   *  the one-number-per-register guard. */
+  | 'PIC'
+  /** French SIREN (INSEE Sirene), 9 digits, Luhn-valid. */
+  | 'SIREN'
+  /** Norwegian organisation number (Brønnøysundregistrene), 9 digits, mod-11. */
+  | 'BRREG'
   /** Identifying web host (see apps/jobs/src/util/domain.ts for what counts). */
   | 'DOMAIN'
   /** A licensed data partner's own record id. Internal only: never rendered,
@@ -39,9 +47,21 @@ export const IDENTIFIER_SCHEMES: readonly IdentifierScheme[] = [
   'UEI',
   'DUNS',
   'COMPANIES_HOUSE',
+  'PIC',
+  'SIREN',
+  'BRREG',
   'DOMAIN',
   'PARTNER',
 ];
+
+/**
+ * The national company registers: a legal entity holds exactly one number in
+ * each. Two different numbers in one of these schemes are two different
+ * entities — the guard that stops ingest combining two companies that share a
+ * domain or an LEI typo. (PIC is deliberately absent: one entity can hold two.)
+ */
+export const REGISTER_SCHEMES = ['COMPANIES_HOUSE', 'SIREN', 'BRREG'] as const;
+export type RegisterScheme = (typeof REGISTER_SCHEMES)[number];
 
 /**
  * What an identifier can point at.
@@ -87,6 +107,33 @@ function isValidLei(value: string): boolean {
       code <= 57 ? (remainder * 10 + (code - 48)) % 97 : (remainder * 100 + (code - 55)) % 97;
   }
   return remainder === 1;
+}
+
+/** Luhn over a digit string (the SIREN's check). */
+function isLuhnValid(digits: string): boolean {
+  let sum = 0;
+  for (let i = 0; i < digits.length; i++) {
+    let d = digits.charCodeAt(digits.length - 1 - i) - 48;
+    if (i % 2 === 1) {
+      d *= 2;
+      if (d > 9) d -= 9;
+    }
+    sum += d;
+  }
+  return sum % 10 === 0;
+}
+
+/** Brønnøysund's mod-11 check on a 9-digit organisation number: weights
+ *  3,2,7,6,5,4,3,2 over the first eight digits, check = 11 − (sum mod 11), with
+ *  11 → 0 and 10 → invalid (the register never issues such a number). */
+function isValidOrgNumber(digits: string): boolean {
+  const weights = [3, 2, 7, 6, 5, 4, 3, 2];
+  let sum = 0;
+  for (let i = 0; i < 8; i++) sum += (digits.charCodeAt(i) - 48) * (weights[i] ?? 0);
+  const rest = sum % 11;
+  const check = rest === 0 ? 0 : 11 - rest;
+  if (check === 10) return false;
+  return check === digits.charCodeAt(8) - 48;
 }
 
 /**
@@ -157,6 +204,20 @@ export function normalizeIdentifier(scheme: IdentifierScheme, raw: string): stri
       // (SC, NI, OC, SO, NC, FC, …), or the old Northern Ireland R + 7 digits.
       return /^(\d{8}|[A-Z]{2}\d{6}|R\d{7})$/.test(value) ? value : null;
     }
+    case 'PIC': {
+      const digits = trimmed.replace(/\s+/g, '');
+      return /^\d{9}$/.test(digits) && digits !== '000000000' ? digits : null;
+    }
+    case 'SIREN': {
+      const digits = trimmed.replace(/\s+/g, '');
+      if (!/^\d{9}$/.test(digits) || digits === '000000000') return null;
+      return isLuhnValid(digits) ? digits : null;
+    }
+    case 'BRREG': {
+      const digits = trimmed.replace(/\s+/g, '');
+      if (!/^\d{9}$/.test(digits) || digits === '000000000') return null;
+      return isValidOrgNumber(digits) ? digits : null;
+    }
     case 'DOMAIN': {
       const lower = trimmed
         .toLowerCase()
@@ -178,11 +239,46 @@ export function normalizeIdentifier(scheme: IdentifierScheme, raw: string): stri
   }
 }
 
+/**
+ * The register number a VAT number embeds, or null.
+ *
+ * A VAT number is never stored itself: several countries issue one VAT number
+ * to a whole VAT group (the German Organschaft), so it does not name one legal
+ * entity. France and Norway build theirs from the register number, so there the
+ * VAT *is* a structural route to the SIREN / organisation number:
+ * - FR: `FR` + 2-digit key + SIREN, key = (12 + 3 × (SIREN mod 97)) mod 97;
+ * - NO: `NO` + organisation number + optional `MVA`.
+ * Everything else is null. `country` is the publisher's country (EU codes are
+ * fine); the VAT's own prefix must agree with it.
+ */
+export function registerNumberFromVat(
+  country: string,
+  vat: string,
+): { scheme: RegisterScheme; value: string } | null {
+  const cc = country.trim().toUpperCase();
+  const v = vat.toUpperCase().replace(/[\s.-]+/g, '');
+  if (cc === 'FR') {
+    const m = /^FR(\d{2})(\d{9})$/.exec(v);
+    if (!m) return null;
+    const siren = normalizeIdentifier('SIREN', m[2] ?? '');
+    if (!siren) return null;
+    const key = (12 + 3 * (Number(siren) % 97)) % 97;
+    return Number(m[1]) === key ? { scheme: 'SIREN', value: siren } : null;
+  }
+  if (cc === 'NO') {
+    const m = /^NO(\d{9})(MVA)?$/.exec(v);
+    if (!m) return null;
+    const orgnr = normalizeIdentifier('BRREG', m[1] ?? '');
+    return orgnr ? { scheme: 'BRREG', value: orgnr } : null;
+  }
+  return null;
+}
+
 /** The schemes whose issuer publishes a public page for every value. The ones
  *  that don't: DUNS sits behind D&B's paywall, a ticker has no neutral
- *  canonical page (an exchange's own listing page is not one), and a partner id
- *  is never shown at all. */
-export type LinkedScheme = Exclude<IdentifierScheme, 'TICKER' | 'DUNS' | 'PARTNER'>;
+ *  canonical page (an exchange's own listing page is not one), a partner id
+ *  is never shown at all, and CORDIS publishes no page per participant (PIC). */
+export type LinkedScheme = Exclude<IdentifierScheme, 'TICKER' | 'DUNS' | 'PARTNER' | 'PIC'>;
 
 const LINKED_URLS: Record<LinkedScheme, (value: string) => string> = {
   LEI: (v) => `https://search.gleif.org/#/record/${v}`,
@@ -192,6 +288,8 @@ const LINKED_URLS: Record<LinkedScheme, (value: string) => string> = {
   OPENCORPORATES: (v) => `https://opencorporates.com/companies/${v}`,
   UEI: (v) => `https://sam.gov/entity/${v}`,
   COMPANIES_HOUSE: (v) => `https://find-and-update.company-information.service.gov.uk/company/${v}`,
+  SIREN: (v) => `https://annuaire-entreprises.data.gouv.fr/entreprise/${v}`,
+  BRREG: (v) => `https://virksomhet.brreg.no/nb/oppslag/enheter/${v}`,
   DOMAIN: (v) => `https://${v}`,
 };
 

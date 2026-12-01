@@ -114,6 +114,11 @@ function collectIdentifiers(
     // P2622: the UK register's own number, which is what lets Companies House
     // enrich this row instead of creating a second one.
     if (b.chNumber?.value) push('COMPANIES_HOUSE', b.chNumber.value);
+    // P1616 / P2333: the French and Norwegian registers' numbers, so SIRENE and
+    // Brønnøysund enrich this row; P5785: the EU PIC, so CORDIS does.
+    if (b.siren?.value) push('SIREN', b.siren.value);
+    if (b.orgnr?.value) push('BRREG', b.orgnr.value);
+    if (b.pic?.value) push('PIC', b.pic.value);
 
     const ticker = b.ticker?.value?.trim();
     const exchange = labelOf(b.exchangeLabel);

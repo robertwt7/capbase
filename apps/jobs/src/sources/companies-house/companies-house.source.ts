@@ -15,18 +15,19 @@ import { COMPANIES_HOUSE, keepReason, toRecord } from './companies-house.parser'
  * whatever its size, so a grantee or a Wikidata company is always enriched.
  *
  * Registered after INNOVATE_UK and after WIKIDATA, so both sources' numbers are
- * in `knownCompanyNumbers` by the time this runs.
+ * in `knownIdentifiers` by the time this runs.
  */
 @Injectable()
 export class CompaniesHouseSource implements IngestionSource {
   readonly name = COMPANIES_HOUSE;
+  readonly usesKnownIdentifiers = true;
   private readonly logger = new Logger(CompaniesHouseSource.name);
 
   constructor(private readonly client: CompaniesHouseClient) {}
 
   /** `days` is ignored — a monthly full snapshot. */
   async fetch(opts: FetchOptions): Promise<NormalizedRecord[]> {
-    const known = opts.knownCompanyNumbers ?? new Set<string>();
+    const known = opts.knownIdentifiers?.get('COMPANIES_HOUSE') ?? new Set<string>();
     const out: NormalizedRecord[] = [];
     const kept = { known: 0, slice: 0 };
 

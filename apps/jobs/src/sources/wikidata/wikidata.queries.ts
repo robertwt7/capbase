@@ -8,6 +8,7 @@
  * P112 founder, P169 CEO, P127 owned-by, P793 significant event
  * (Q184680 = IPO), P414 stock exchange, P31 instance-of, P4103 assets under
  * management, P1278 LEI, P5531 CIK, P2622 Companies House company ID,
+ * P1616 SIREN, P2333 Norwegian organisation number, P5785 EU PIC,
  * P297 ISO 3166-1 alpha-2 (read off the P17 country item); qualifiers P580
  * start, P585 point,
  * P249 ticker symbol (on a P414 stock-exchange statement).
@@ -37,14 +38,25 @@ function values(qids: string[]): string {
   return `VALUES ?company { ${qids.map((q) => `wd:${q}`).join(' ')} }`;
 }
 
-/** Every company with at least one investor statement (~6.4k as of 2026-07). */
+/** Wikidata's "project" class. The EIB lists itself as investor (P1951) on
+ *  ~5.6k project items (a motorway, a water plant) — they are not companies. */
+export const PROJECT_CLASS = 'Q170584';
+
+/** Every company with at least one investor statement (~6.4k as of 2026-07),
+ *  minus project items. */
 export function seedQuery(): string {
-  return `SELECT DISTINCT ?company WHERE { ?company wdt:P1951 ?investor . }`;
+  return `SELECT DISTINCT ?company WHERE { ?company wdt:P1951 ?investor . FILTER NOT EXISTS { ?company wdt:P31 wd:${PROJECT_CLASS} } }`;
+}
+
+/** The project items that carry an investor statement: what the old seed
+ *  ingested and `purge-wikidata-projects` removes. */
+export function projectItemsQuery(): string {
+  return `SELECT DISTINCT ?p WHERE { ?p wdt:P31 wd:${PROJECT_CLASS} . ?p wdt:P1951 ?i . }`;
 }
 
 /** Company metadata (all OPTIONAL; multi-valued rows deduped first-wins downstream). */
 export function detailsQuery(qids: string[]): string {
-  return `SELECT ?company ?companyLabel ?companyDescription ?website ?inception ?hqLabel ?countryLabel ?countryCode ?industryLabel ?employees ?linkedinId ?lei ?cik ?chNumber ?ticker ?exchangeLabel WHERE {
+  return `SELECT ?company ?companyLabel ?companyDescription ?website ?inception ?hqLabel ?countryLabel ?countryCode ?industryLabel ?employees ?linkedinId ?lei ?cik ?chNumber ?siren ?orgnr ?pic ?ticker ?exchangeLabel WHERE {
   ${values(qids)}
   OPTIONAL { ?company wdt:P856 ?website . }
   OPTIONAL { ?company wdt:P571 ?inception . }
@@ -56,6 +68,9 @@ export function detailsQuery(qids: string[]): string {
   OPTIONAL { ?company wdt:P1278 ?lei . }
   OPTIONAL { ?company wdt:P5531 ?cik . }
   OPTIONAL { ?company wdt:P2622 ?chNumber . }
+  OPTIONAL { ?company wdt:P1616 ?siren . }
+  OPTIONAL { ?company wdt:P2333 ?orgnr . }
+  OPTIONAL { ?company wdt:P5785 ?pic . }
   # A listing, not a bare symbol: AAPL on two exchanges is two instruments, so
   # normalizeIdentifier('TICKER', …) rejects an unqualified symbol. Wikidata
   # models this with the EXCHANGE as the statement (P414) and the ticker as its
@@ -91,7 +106,7 @@ export function investorsQuery(qids: string[]): string {
  *  whether Wikidata records any P1951 edge for it. This is the investor-universe
  *  pass: it yields firms we can list even with an empty portfolio. */
 export function investorFirmsQuery(): string {
-  return `SELECT ?investor ?investorLabel ?investorDescription ?class ?website ?inception ?hqLabel ?countryLabel ?countryCode ?aum ?linkedinId ?lei ?cik ?chNumber WHERE {
+  return `SELECT ?investor ?investorLabel ?investorDescription ?class ?website ?inception ?hqLabel ?countryLabel ?countryCode ?aum ?linkedinId ?lei ?cik ?chNumber ?siren ?orgnr ?pic WHERE {
   VALUES ?class { ${INVESTOR_FIRM_CLASSES.map((q) => `wd:${q}`).join(' ')} }
   ?investor wdt:P31 ?class .
   OPTIONAL { ?investor wdt:P856 ?website . }
@@ -103,6 +118,9 @@ export function investorFirmsQuery(): string {
   OPTIONAL { ?investor wdt:P1278 ?lei . }
   OPTIONAL { ?investor wdt:P5531 ?cik . }
   OPTIONAL { ?investor wdt:P2622 ?chNumber . }
+  OPTIONAL { ?investor wdt:P1616 ?siren . }
+  OPTIONAL { ?investor wdt:P2333 ?orgnr . }
+  OPTIONAL { ?investor wdt:P5785 ?pic . }
   FILTER (?investor NOT IN (${EXCLUDED_INVESTOR_QIDS.map((q) => `wd:${q}`).join(', ')}))
   ${LABEL_SERVICE}
 }`;
