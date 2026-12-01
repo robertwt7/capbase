@@ -755,6 +755,47 @@ rows could be removed by `externalSource IN ('COMPANIES_HOUSE','INNOVATE_UK')` w
 cascades, but a row they *enriched* keeps its filled blanks; no destructive cleanup
 is scripted on purpose.
 
+#### The EU release (CORDIS, GLEIF, Brønnøysund, SIRENE)
+
+The same route, with the `company_registry_only` migration (one boolean + one index).
+Each step is run or approved by a human, in order:
+
+1. **Pre-checks**: `make deploy-doctor`, `df -h /`. Expect the DB to grow by
+   ≈150–250k companies (the UK load was +~400 MB).
+2. **Deploy**: `git pull && make deploy-all`. Check the `predeploy` backup landed and
+   `docker logs capbase-api 2>&1 | grep -i migrat` shows
+   `20261202000000_company_registry_only` applied.
+3. **Flag register-only rows**: `make backfill-registry-only-prod` (flags the ~88k
+   Companies-House-only rows; ~1–2 min; a second run updates 0). The sitemap count
+   drops by the same number.
+4. **Purge the Wikidata project rows**: `make purge-wikidata-projects-prod` (a dry run:
+   it lists the count and every skip reason — expect ≈5.6k candidates and ~0 skips),
+   review, then `make purge-wikidata-projects-prod CONFIRM=yes`. **Not reversible**
+   except from the `predeploy` backup.
+5. **Wikidata re-run** for the new seed and the SIREN / org number / PIC identifiers:
+   `make wikidata-prod` (after the 06:00 UTC cron).
+6. **EU ingest**: `make ingest-eu-prod` — CORDIS → GLEIF → BRREG → SIRENE → GLEIF.
+   Watch `docker stats capbase-jobs` stays under 1 GiB; SIRENE streams ~3.8 GB of
+   zips and is the long one.
+7. **Derived data**: `make backfill-identifiers-prod`, `make merge-candidates-prod`,
+   `make backfill-registry-only-prod`, `make backfill-citations-prod`.
+8. **Monthly refresh**, after one clean manual cycle:
+   `MONTHLY_INGEST_SOURCES=INNOVATE_UK,CORDIS,GLEIF,COMPANIES_HOUSE,BRREG,SIRENE`
+   in `infra/env/all.env`, then `make deploy-all SKIP_BACKUP=1`. Sources run in
+   registration order whatever the env says; the run on the 10th sees INSEE's stock
+   of the 1st and the nightly Brønnøysund file, and every run ends with the
+   `registryOnly` refresh.
+
+Verification adds `SELECT "externalSource", count(*) FROM "Company" WHERE
+"externalSource" IN ('CORDIS','BRREG','SIRENE') GROUP BY 1;`, `SELECT count(*) FROM
+"Company" WHERE "externalSource" = 'GLEIF';` (must be 0) and `SELECT count(*) FROM
+"Company" WHERE "registryOnly";`.
+
+**Rollback**: the migration is additive (old images ignore `registryOnly`). EU rows
+can be removed by `externalSource IN ('CORDIS','BRREG','SIRENE')` with cascades; rows
+they enriched keep the filled blanks, as with the UK release. The Wikidata purge is
+undone only by the `predeploy` backup, hence the dry run.
+
 TLS does not need re-running: certbot renews on a 12h check cycle and nginx
 reloads every 6h.
 

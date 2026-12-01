@@ -5,6 +5,7 @@
 const KEEP_UPPER = new Set([
   'LLC', 'L.L.C.', 'LLP', 'LP', 'L.P.', 'LLLP', 'INC', 'LTD', 'PLC', 'GP', 'PC', 'PA',
   'GMBH', 'AG', 'NV', 'BV', 'SA', 'SARL', 'AB', 'AS', 'OY', 'PTE', 'PTY', 'SPA', 'SRL',
+  'ASA', 'SAS', 'SASU', 'EURL', 'APS', 'OYJ', 'SE',
   'USA', 'US', 'UK', 'EU', 'LLC.', 'CO.', 'VC', 'PE', 'AI', 'IT', 'ESG', 'REIT', 'SPV',
 ]);
 
@@ -31,6 +32,22 @@ export function titleCaseFirm(name: string): string {
       return word.toLowerCase().replace(/[a-z][a-z']*/g, (run) => run[0]!.toUpperCase() + run.slice(1));
     })
     .join(' ');
+}
+
+/** Title-case a place name ("MILTON KEYNES" → "Milton Keynes", "ISSY-LES-
+ *  MOULINEAUX" → "Issy-Les-Moulineaux"); places carry no legal-form tokens, so
+ *  the firm rules would only get in the way. */
+export function titleCasePlace(s: string): string {
+  return s
+    .trim()
+    .toLowerCase()
+    .replace(/(^|[\s\-'(])(\p{L})/gu, (_, sep: string, ch: string) => sep + ch.toUpperCase());
+}
+
+/** Whether a name is published in capitals (a register's style) — so it should
+ *  be title-cased — rather than in the entity's own mixed case. */
+export function isAllCaps(s: string): boolean {
+  return /\p{Lu}/u.test(s) && !/\p{Ll}/u.test(s);
 }
 
 /**

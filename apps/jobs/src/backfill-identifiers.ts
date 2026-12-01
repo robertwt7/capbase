@@ -10,12 +10,15 @@ import {
   type IdentifierWriterClient,
 } from './ingest/identifier.writer';
 import { PrismaService } from './prisma/prisma.service';
+import { BRREG } from './sources/brreg/brreg.parser';
 import { COMPANIES_HOUSE } from './sources/companies-house/companies-house.parser';
+import { CORDIS } from './sources/cordis/cordis.parser';
 import { INNOVATE_UK } from './sources/innovate-uk/innovate-uk.parser';
 import { SBIR } from './sources/sbir/sbir.parser';
 import { SEC_EDGAR } from './sources/sec-edgar/sec-edgar.source';
 import { SEC_FORM_C } from './sources/sec-form-c/form-c.parser';
 import { SEC_S1 } from './sources/sec-s1/sec-s1.source';
+import { SIRENE } from './sources/sirene/sirene.parser';
 import { WIKIDATA } from './sources/wikidata/wikidata.mapper';
 
 const BATCH = 500;
@@ -26,6 +29,14 @@ const CIK_SOURCES = new Set<string>([SEC_EDGAR, SEC_FORM_C, SEC_S1]);
 /** Sources whose Company.externalId *is* a Companies House number — Innovate
  *  UK keys its grantees on the CRN it publishes, the register on its own. */
 const COMPANY_NUMBER_SOURCES = new Set<string>([COMPANIES_HOUSE, INNOVATE_UK]);
+
+/** Sources whose Company.externalId *is* an identifier in one scheme: CORDIS
+ *  keys a grantee on its PIC, each register on its own number. */
+const OWN_KEY_SCHEMES: Readonly<Record<string, IdentifierScheme>> = {
+  [CORDIS]: 'PIC',
+  [BRREG]: 'BRREG',
+  [SIRENE]: 'SIREN',
+};
 
 /** Written on every row this pass mints, so a later run can tell a derived
  *  identifier from one a source or an admin supplied. */
@@ -82,6 +93,8 @@ function companyIdentifiers(row: {
       out.push({ scheme: 'WIKIDATA', value: id });
     } else if (COMPANY_NUMBER_SOURCES.has(source)) {
       out.push({ scheme: 'COMPANIES_HOUSE', value: id });
+    } else if (OWN_KEY_SCHEMES[source]) {
+      out.push({ scheme: OWN_KEY_SCHEMES[source], value: id });
     } else if (source === SBIR) {
       // SBIR keys a firm on UEI → DUNS → normalized name. The first two are
       // identifiers; a normalized name is not, so a `name:` key yields nothing,

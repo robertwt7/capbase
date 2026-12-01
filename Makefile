@@ -123,11 +123,12 @@ db-tunnel: ## [laptop] SSH-tunnel the VPS Postgres to localhost (VPS=user@host [
 
 # ---------------------------------------------------------------------------
 # Ingestion (SEC EDGAR Form D/S-1, Wikidata, SEC Form ADV + Schedule D funds,
-# SEC Form C, SBIR awards, Innovate UK grants, Companies House)
+# SEC Form C, SBIR awards, Innovate UK grants, Companies House, CORDIS, GLEIF,
+# Brønnøysund, SIRENE)
 # ---------------------------------------------------------------------------
 
 .PHONY: ingest
-ingest: ## Run a local backfill (DAYS=N LIMIT=N SOURCE=all|SEC_EDGAR|WIKIDATA|SEC_ADV|SEC_ADV_FUNDS|SEC_FORM_C|SBIR|INNOVATE_UK|COMPANIES_HOUSE|SEC_S1|PARTNER)
+ingest: ## Run a local backfill (DAYS=N LIMIT=N SOURCE=all|SEC_EDGAR|WIKIDATA|SEC_ADV|SEC_ADV_FUNDS|SEC_FORM_C|SBIR|INNOVATE_UK|CORDIS|GLEIF|COMPANIES_HOUSE|BRREG|SIRENE|SEC_S1|PARTNER)
 	yarn workspace jobs build
 	cd apps/jobs && node dist/backfill.js $(DAYS) $(LIMIT) $(SOURCE)
 
@@ -172,6 +173,25 @@ ingest-uk-prod: ## [VPS] Ingest UK sources inside the deployed jobs container (I
 	$(COMPOSE_STACK) run --rm jobs node apps/jobs/dist/backfill.js 1 1000000 INNOVATE_UK
 	$(COMPOSE_STACK) run --rm jobs node apps/jobs/dist/backfill.js 1 1000000 COMPANIES_HOUSE
 
+# CORDIS and GLEIF before the registers (they keep every number those wrote);
+# GLEIF a second time last, to reach the registers' own new rows.
+.PHONY: ingest-eu
+ingest-eu: ## Ingest the EU sources (CORDIS → GLEIF → Brønnøysund → SIRENE → GLEIF)
+	yarn workspace jobs build
+	cd apps/jobs && node dist/backfill.js 1 10000000 CORDIS
+	cd apps/jobs && node dist/backfill.js 1 10000000 GLEIF
+	cd apps/jobs && node dist/backfill.js 1 10000000 BRREG
+	cd apps/jobs && node dist/backfill.js 1 10000000 SIRENE
+	cd apps/jobs && node dist/backfill.js 1 10000000 GLEIF
+
+.PHONY: ingest-eu-prod
+ingest-eu-prod: ## [VPS] Ingest the EU sources inside the deployed jobs container (CORDIS → GLEIF → BRREG → SIRENE → GLEIF)
+	$(COMPOSE_STACK) run --rm jobs node apps/jobs/dist/backfill.js 1 10000000 CORDIS
+	$(COMPOSE_STACK) run --rm jobs node apps/jobs/dist/backfill.js 1 10000000 GLEIF
+	$(COMPOSE_STACK) run --rm jobs node apps/jobs/dist/backfill.js 1 10000000 BRREG
+	$(COMPOSE_STACK) run --rm jobs node apps/jobs/dist/backfill.js 1 10000000 SIRENE
+	$(COMPOSE_STACK) run --rm jobs node apps/jobs/dist/backfill.js 1 10000000 GLEIF
+
 .PHONY: wikidata-prod
 wikidata-prod: ## [VPS] Re-run the Wikidata enrichment inside the deployed jobs container
 	$(COMPOSE_STACK) run --rm jobs node apps/jobs/dist/backfill.js 1 1000000 WIKIDATA
@@ -187,10 +207,18 @@ ingest-all: ## Full data rebuild from every source (DAYS=N, default 3650). See d
 	cd apps/jobs && node dist/backfill.js 1 1000000 WIKIDATA
 	cd apps/jobs && node dist/backfill.js 1 1000000 SEC_FORM_C
 	cd apps/jobs && node dist/backfill.js 1 1000000 SBIR
-# UK after WIKIDATA (whose P2622 numbers the register sweep must already know),
-# and Innovate UK before Companies House for the same reason.
+# UK and EU after WIKIDATA (whose P2622/P1616/P2333 numbers the register sweeps
+# must already know); the grant sources (Innovate UK, CORDIS) before the
+# registers for the same reason; GLEIF between them, so it sees CORDIS's
+# VAT-derived numbers and the registers see the numbers it attaches. GLEIF runs
+# again last to reach the registers' own new rows.
 	cd apps/jobs && node dist/backfill.js 1 1000000 INNOVATE_UK
+	cd apps/jobs && node dist/backfill.js 1 1000000 CORDIS
+	cd apps/jobs && node dist/backfill.js 1 10000000 GLEIF
 	cd apps/jobs && node dist/backfill.js 1 1000000 COMPANIES_HOUSE
+	cd apps/jobs && node dist/backfill.js 1 1000000 BRREG
+	cd apps/jobs && node dist/backfill.js 1 1000000 SIRENE
+	cd apps/jobs && node dist/backfill.js 1 10000000 GLEIF
 	cd apps/jobs && node dist/backfill.js 1 1000000 SEC_S1
 	cd apps/jobs && node dist/backfill-sectors.js
 	cd apps/jobs && node dist/backfill-verticals.js
@@ -298,6 +326,11 @@ backfill-directory-counts: ## Recompute the /people and /investors sort counts (
 	yarn workspace jobs build
 	cd apps/jobs && node dist/backfill-directory-counts.js
 
+.PHONY: backfill-registry-only
+backfill-registry-only: ## Flag thin register-only companies (noindex, out of the sitemap; no network; re-runnable)
+	yarn workspace jobs build
+	cd apps/jobs && node dist/backfill-registry-only.js
+
 # Reconstructs partner provenance for data loaded before ingest recorded it.
 # Needs partner_stage loaded; run it BEFORE any further partner stage and before
 # partner-stage-drop. Idempotent (a second run changes 0 rows).
@@ -362,6 +395,10 @@ test-company-repair-integration: ## Real-PostgreSQL repair suite in a task-owned
 test-investor-focus-integration: ## Real-PostgreSQL investor-focus suite in a task-owned throwaway database (dropped after)
 	@scripts/test-company-repair-integration.sh investor-focus
 
+.PHONY: test-eu-identity-integration
+test-eu-identity-integration: ## Real-PostgreSQL EU identity suite (CORDIS + GLEIF + SIRENE join, register guard, registryOnly) in a throwaway database
+	@scripts/test-company-repair-integration.sh eu-identity
+
 .PHONY: test-fund-mandate-integration
 test-fund-mandate-integration: ## Real-PostgreSQL fund-mandate suite in a task-owned throwaway database
 	@scripts/test-company-repair-integration.sh fund-mandate
@@ -379,6 +416,17 @@ purge-sbir-people: ## One-shot: delete SBIR person rows read from 'Contact Name'
 .PHONY: purge-sbir-people-prod
 purge-sbir-people-prod: ## [VPS] Delete the SBIR agency-contact person rows inside the deployed jobs container
 	$(COMPOSE_STACK) run --rm jobs node apps/jobs/dist/purge-sbir-people.js
+
+# Dry run by default (lists what would go and why rows are skipped);
+# CONFIRM=yes deletes. Not part of ingest-all: the seed no longer returns projects.
+.PHONY: purge-wikidata-projects
+purge-wikidata-projects: ## One-shot: delete Wikidata EIB *project* rows (P31=Q170584). Dry run unless CONFIRM=yes
+	yarn workspace jobs build
+	cd apps/jobs && CONFIRM=$(CONFIRM) node dist/purge-wikidata-projects.js
+
+.PHONY: purge-wikidata-projects-prod
+purge-wikidata-projects-prod: ## [VPS] Purge the Wikidata project rows inside the deployed jobs container (dry run unless CONFIRM=yes)
+	$(COMPOSE_STACK) run --rm -e CONFIRM=$(CONFIRM) jobs node apps/jobs/dist/purge-wikidata-projects.js
 
 .PHONY: merge-candidates
 merge-candidates: ## Propose duplicate pairs from shared domain / normalized name (re-runnable)
@@ -459,6 +507,10 @@ backfill-fund-slugs-prod: ## [VPS] Give every fund a page slug inside the deploy
 .PHONY: backfill-directory-counts-prod
 backfill-directory-counts-prod: ## [VPS] Recompute the directory sort counts inside the deployed jobs container
 	$(COMPOSE_STACK) run --rm jobs node apps/jobs/dist/backfill-directory-counts.js
+
+.PHONY: backfill-registry-only-prod
+backfill-registry-only-prod: ## [VPS] Flag thin register-only companies inside the deployed jobs container
+	$(COMPOSE_STACK) run --rm jobs node apps/jobs/dist/backfill-registry-only.js
 
 .PHONY: merge-candidates-prod
 merge-candidates-prod: ## [VPS] Propose duplicate pairs inside the deployed jobs container

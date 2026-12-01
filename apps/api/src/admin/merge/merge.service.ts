@@ -16,7 +16,7 @@ import { seedMergedRounds } from '../../monitoring/merge-monitoring';
 import { PrismaService } from '../../prisma/prisma.service';
 import { toEntityIdentifiers } from '../../provenance/identifier.mapper';
 import { toJsonValue } from '../../provenance/revision.util';
-import { refreshCountsSafely } from '../directory-counts';
+import { refreshCountsSafely, refreshRegistryOnlySafely } from '../directory-counts';
 
 /**
  * What one merge moved, complete enough to reverse it.
@@ -438,6 +438,7 @@ export class MergeService {
       return { mergeRecordId: record.id, survivorId, losingId };
     });
     await refreshCountsSafely(this.prisma, countScope(entityType, survivorId, losingId), this.logger);
+    if (entityType === 'company') await refreshRegistryOnlySafely(this.prisma, [survivorId, losingId], this.logger);
     return result;
   }
 
@@ -774,6 +775,9 @@ export class MergeService {
       return { result: { mergeRecordId: recordId, survivorId, losingId }, entityType };
     });
     await refreshCountsSafely(this.prisma, countScope(entityType, result.survivorId, result.losingId), this.logger);
+    if (entityType === 'company') {
+      await refreshRegistryOnlySafely(this.prisma, [result.survivorId, result.losingId], this.logger);
+    }
     return result;
   }
 

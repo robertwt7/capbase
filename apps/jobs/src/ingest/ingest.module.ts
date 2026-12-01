@@ -1,7 +1,13 @@
 import { Module } from '@nestjs/common';
 
+import { BrregClient } from '../sources/brreg/brreg.client';
+import { BrregSource } from '../sources/brreg/brreg.source';
 import { CompaniesHouseClient } from '../sources/companies-house/companies-house.client';
 import { CompaniesHouseSource } from '../sources/companies-house/companies-house.source';
+import { CordisClient } from '../sources/cordis/cordis.client';
+import { CordisSource } from '../sources/cordis/cordis.source';
+import { GleifClient } from '../sources/gleif/gleif.client';
+import { GleifSource } from '../sources/gleif/gleif.source';
 import { InnovateUkClient } from '../sources/innovate-uk/innovate-uk.client';
 import { InnovateUkSource } from '../sources/innovate-uk/innovate-uk.source';
 import { INGESTION_SOURCES } from '../sources/ingestion-source';
@@ -19,6 +25,8 @@ import { FormCClient } from '../sources/sec-form-c/form-c.client';
 import { SecFormCSource } from '../sources/sec-form-c/sec-form-c.source';
 import { S1Client } from '../sources/sec-s1/s1.client';
 import { SecS1Source } from '../sources/sec-s1/sec-s1.source';
+import { SireneClient } from '../sources/sirene/sirene.client';
+import { SireneSource } from '../sources/sirene/sirene.source';
 import { WikidataClient } from '../sources/wikidata/wikidata.client';
 import { WikidataSource } from '../sources/wikidata/wikidata.source';
 import { IngestLock } from './ingest-lock';
@@ -41,8 +49,16 @@ import { IngestService } from './ingest.service';
     SbirSource,
     InnovateUkClient,
     InnovateUkSource,
+    CordisClient,
+    CordisSource,
+    GleifClient,
+    GleifSource,
     CompaniesHouseClient,
     CompaniesHouseSource,
+    BrregClient,
+    BrregSource,
+    SireneClient,
+    SireneSource,
     PartnerClient,
     PartnerSource,
     S1Client,
@@ -54,7 +70,12 @@ import { IngestService } from './ingest.service';
     // ORDER IS RUN ORDER: IngestService.run filters this list by membership,
     // so a multi-source run follows registration, not INGEST_SOURCES. Innovate
     // UK must precede any UK register source, so the grantees' Companies House
-    // numbers are known before the register is swept. The PARTNER
+    // numbers are known before the register is swept. CORDIS precedes the
+    // registers too: the SIRENs / organisation numbers its VAT numbers embed
+    // make the French and Norwegian sweeps keep (and enrich) those grantees.
+    // GLEIF (match-only) sits between them: it sees CORDIS's numbers, and the
+    // registers see the LEI-stated numbers it attaches.
+    // The PARTNER
     // snapshot precedes SEC_S1, so S-1 ownership edges (onlyIfKnown) resolve
     // against the partner's firms too.
     {
@@ -67,10 +88,29 @@ import { IngestService } from './ingest.service';
         formC: SecFormCSource,
         sbir: SbirSource,
         innovateUk: InnovateUkSource,
+        cordis: CordisSource,
+        gleif: GleifSource,
         companiesHouse: CompaniesHouseSource,
+        brreg: BrregSource,
+        sirene: SireneSource,
         partner: PartnerSource,
         s1: SecS1Source,
-      ) => [sec, wikidata, adv, advFunds, formC, sbir, innovateUk, companiesHouse, partner, s1],
+      ) => [
+        sec,
+        wikidata,
+        adv,
+        advFunds,
+        formC,
+        sbir,
+        innovateUk,
+        cordis,
+        gleif,
+        companiesHouse,
+        brreg,
+        sirene,
+        partner,
+        s1,
+      ],
       inject: [
         SecEdgarSource,
         WikidataSource,
@@ -79,7 +119,11 @@ import { IngestService } from './ingest.service';
         SecFormCSource,
         SbirSource,
         InnovateUkSource,
+        CordisSource,
+        GleifSource,
         CompaniesHouseSource,
+        BrregSource,
+        SireneSource,
         PartnerSource,
         SecS1Source,
       ],

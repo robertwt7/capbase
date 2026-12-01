@@ -1133,11 +1133,17 @@ describe('AdminService.moderate (investor proposal)', () => {
 
 describe('AdminService.moderate directory counts', () => {
   /** The id arrays each refresh statement was scoped to, by the table it updates. */
+  const isRegistryOnly = (q: { sql: string }) => q.sql.includes('UPDATE "Company"');
+  /** The directory-count statements (the registry-only refresh is asserted apart). */
   const scoped = (calls: [{ sql: string; values: unknown[] }][]) =>
-    calls.map(([q]) => ({
-      table: q.sql.includes('UPDATE "Person"') ? 'Person' : 'Investor',
-      ids: q.values.filter(Array.isArray),
-    }));
+    calls
+      .filter(([q]) => !isRegistryOnly(q))
+      .map(([q]) => ({
+        table: q.sql.includes('UPDATE "Person"') ? 'Person' : 'Investor',
+        ids: q.values.filter(Array.isArray),
+      }));
+  const registryRefreshes = (calls: [{ sql: string; values: unknown[] }][]) =>
+    calls.filter(([q]) => isRegistryOnly(q)).map(([q]) => q.values.filter(Array.isArray));
 
   it("refreshes the role's person before and after, so a re-pointed role leaves its old person too", async () => {
     const { prisma } = makeRowPrisma({ id: 'x1', companyId: 'c1', personId: 'h-old', name: 'Jane Smith' }, {
@@ -1177,13 +1183,25 @@ describe('AdminService.moderate directory counts', () => {
       { table: 'Person', ids: [[], ['c1']] },
       { table: 'Investor', ids: [[], ['c1']] },
     ]);
+    // …and its registry-only flag.
+    expect(registryRefreshes(prisma.$executeRaw.mock.calls)).toEqual([[['c1']]]);
   });
 
-  it.each(['round', 'acquisition', 'exit', 'diversity'] as const)('runs no refresh for a %s', async (type) => {
-    const { prisma } = makeRowPrisma({ id: 'x1', companyId: 'c1' });
-    await newService(prisma).moderate(type, 'x1', 'REJECTED', 'admin1');
-    expect(prisma.$executeRaw).not.toHaveBeenCalled();
-  });
+  it.each(['round', 'acquisition', 'exit', 'diversity'] as const)(
+    'runs no count refresh for a %s, only its company’s registry-only flag',
+    async (type) => {
+      const { prisma } = makeRowPrisma({ id: 'x1', companyId: 'c1' });
+      // The companyOf read (select: companyId) names the row's company.
+      const delegates = prisma as unknown as Record<string, { findUnique: jest.Mock }>;
+      const table = { round: 'fundingRound', acquisition: 'acquisitionDeal', exit: 'exitEvent', diversity: 'diversitySignal' }[type];
+      delegates[table]!.findUnique.mockImplementation(async (...args: unknown[]) =>
+        (args[0] as { select?: { companyId?: boolean } }).select?.companyId ? { companyId: 'c1' } : null,
+      );
+      await newService(prisma).moderate(type, 'x1', 'REJECTED', 'admin1');
+      expect(scoped(prisma.$executeRaw.mock.calls)).toEqual([]);
+      expect(registryRefreshes(prisma.$executeRaw.mock.calls)).toEqual([[['c1']]]);
+    },
+  );
 
   it('runs no refresh for a proposal', async () => {
     const { prisma } = makePrisma({ name: 'Helia Labs' });

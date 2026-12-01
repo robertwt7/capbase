@@ -130,6 +130,10 @@ const PUBLIC_INGEST_LABELS: Record<string, string> = {
   SBIR: 'SBIR.gov',
   INNOVATE_UK: 'Innovate UK',
   COMPANIES_HOUSE: 'Companies House',
+  CORDIS: 'CORDIS',
+  GLEIF: 'GLEIF',
+  BRREG: 'Brønnøysund Register Centre',
+  SIRENE: 'INSEE Sirene',
   PARTNER: 'partner',
   WEBSITE_TECH: 'Company website',
 };

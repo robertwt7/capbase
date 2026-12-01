@@ -4,7 +4,11 @@
 // `indexable` off the detail response.
 //
 // Every public-record company is indexable; a partner-only company needs a
-// non-empty oneLiner or description. An investor needs a non-empty description
+// non-empty oneLiner or description. Except a thin register-only profile
+// (`Company.registryOnly`, refreshed by @repo/db `refreshRegistryOnly`): a row a
+// company register created (Companies House, SIRENE, Brønnøysund) with no
+// approved round, person, investor, deal, exit, diversity signal or edit, and no
+// identifier beyond the registers, LEI and domain — any of those lifts it. An investor needs a non-empty description
 // (partner-only stubs included), or a public-record profile with at least one
 // portfolio holding, named fund, officer or commitment. People and funds use
 // the rules below.

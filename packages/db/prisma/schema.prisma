@@ -363,6 +363,14 @@ model Company {
   /// The row exists only because of the partner: no other source has matched
   /// it. Signed-out viewers get a stub profile and never see it listed.
   partnerOnly   Boolean  @default(false)
+  /// A thin register-only profile: created by a company register (Companies House,
+  /// SIRENE, Brønnøysund) and holding nothing else — no approved round, person,
+  /// investor, deal, exit, diversity signal or edit, and no identifier beyond the
+  /// registers, LEI and domain. Such a profile is `noindex` and left out of the
+  /// sitemap. Stored and refreshed set-based (`refreshRegistryOnly`, @repo/db) for
+  /// the reason `Investor.holdingCount` is: the sitemap pages over every company.
+  /// Default false keeps a row indexable until the refresh has run.
+  registryOnly  Boolean  @default(false)
 
   /// Set when an admin merged this row into another. The row is KEPT, not
   /// deleted: its slug still redirects, and its (externalSource, externalId)
@@ -402,6 +410,8 @@ model Company {
   @@unique([externalSource, externalId])
   @@index([mergedIntoId])
   @@index([partnerOnly])
+  /// The sitemap and its count: APPROVED, not registry-only.
+  @@index([moderationStatus, registryOnly])
   /// Admin queue: one status, newest first, cursor on (createdAt, id).
   @@index([moderationStatus, createdAt, id])
   /// Admin queue for a decided status, newest decision first.

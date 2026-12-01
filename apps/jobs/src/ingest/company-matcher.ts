@@ -18,16 +18,33 @@
  *     certifies or splits it.
  *  6. A domain held by exactly one company may associate, unless that company
  *     already holds a different record of the same source (the publisher says
- *     they are two entities), a different Companies House number, or a legacy
- *     alias nobody has certified. A domain held by several rows is not
+ *     they are two entities), a different register number in any register
+ *     scheme (`REGISTER_SCHEMES`: Companies House, SIREN, Brønnøysund), or a
+ *     legacy alias nobody has certified. A domain held by several rows is not
  *     first-wins: it associates with none.
  *  7. Otherwise create a new, source-keyed company. An equal name is never
  *     enough to combine: it only proposes a bounded merge candidate.
  */
 import { createHash } from 'node:crypto';
+import type { RegisterScheme } from '@repo/api';
 
-/** Bumped whenever a rule above changes; stored on every binding it writes. */
-export const COMPANY_MATCH_POLICY_VERSION = 1;
+/** Bumped whenever a rule above changes; stored on every binding it writes.
+ *  v2: the one-number guard covers every register scheme, not only Companies House. */
+export const COMPANY_MATCH_POLICY_VERSION = 2;
+
+/** One number per register scheme (a legal entity holds at most one in each). */
+export type RegisterNumbers = Partial<Record<RegisterScheme, string>>;
+
+/** True when some register scheme is present on both sides with different
+ *  values: the registers say these are two legal entities. */
+export function registerClash(a: RegisterNumbers, b: RegisterNumbers): boolean {
+  for (const scheme of Object.keys(a) as RegisterScheme[]) {
+    const x = a[scheme];
+    const y = b[scheme];
+    if (x && y && x !== y) return true;
+  }
+  return false;
+}
 
 /** Schemes that are a source's OWN record id (see ingest.service.ts). The
  *  scheme is named after the source that owns it. */
@@ -57,8 +74,8 @@ export interface CandidateEvidence {
   /** Record-id identifiers on this row that no RESOLVED binding confirms and
    *  that are not the row's own provenance key: uncertified legacy aliases. */
   unresolvedAliases: string[];
-  /** The Companies House number the row holds, if any. */
-  companyNumber: string | null;
+  /** The register numbers the row holds (first per scheme). */
+  registerNumbers: RegisterNumbers;
   countryCode: string | null;
 }
 
@@ -75,8 +92,8 @@ export interface MatchInput {
   recordHits: Map<string, string>;
   /** Every live company holding the record's domain (column or identifier). */
   domainHolders: string[];
-  /** The record's Companies House number, normalized. */
-  companyNumber: string | null;
+  /** The record's register numbers, normalized. */
+  registerNumbers: RegisterNumbers;
   /** Evidence for every company id mentioned above. */
   candidates: Map<string, CandidateEvidence>;
 }
@@ -146,8 +163,8 @@ export function decideCompanyMatch(m: MatchInput): CompanyMatch {
     const c = m.candidates.get(legal[0]!);
     if (!c?.live) return { kind: 'create', reason: 'identifier-target-gone' };
     // A legal identifier is a statement by the publisher about which entity
-    // this is; a different Companies House number on the row says otherwise.
-    if (m.companyNumber && c.companyNumber && c.companyNumber !== m.companyNumber) {
+    // this is; a different register number on the row says otherwise.
+    if (registerClash(m.registerNumbers, c.registerNumbers)) {
       return { kind: 'conflict', reason: 'company-number-differs', companyIds: [c.id] };
     }
     return { kind: 'existing', companyId: c.id, method: 'identifier' };
@@ -159,7 +176,7 @@ export function decideCompanyMatch(m: MatchInput): CompanyMatch {
   if (holders.length === 1) {
     const c = m.candidates.get(holders[0]!)!;
     if (holdsOtherRecord(c, m.source, m.sourceCompanyId)) return { kind: 'create', reason: 'distinct-source-record' };
-    if (m.companyNumber && c.companyNumber && c.companyNumber !== m.companyNumber) {
+    if (registerClash(m.registerNumbers, c.registerNumbers)) {
       return { kind: 'create', reason: 'company-number-differs' };
     }
     if (c.unresolvedAliases.length > 0) {
@@ -174,9 +191,12 @@ export function decideCompanyMatch(m: MatchInput): CompanyMatch {
 
 // --- Conservative company identity key ------------------------------------------
 
-/** Legal forms that never carry meaning in a company name. `ag`, `sa`, `co`,
- *  `nv`, `bv`, `as` are deliberately absent: "Indigo Ag" is agriculture, not
- *  Aktiengesellschaft, and stripping it made "Indigo Ag Inc." equal "Indigo". */
+/** Legal forms that never carry meaning in a company name, as a TRAILING token.
+ *  `ag` (agriculture: "Indigo Ag Inc." must not equal "Indigo"), `sa` (South
+ *  Africa / Saudi), `nv` (Nevada), `spa` (a day spa — "S.p.A." glues to the same
+ *  token), `se` (Sweden / south-east), `co` and `kg` stay out: ambiguous.
+ *  `as` is in because, trailing another word, it is overwhelmingly the
+ *  Norwegian/Danish form. */
 const UNAMBIGUOUS_LEGAL_FORMS = new Set([
   'inc',
   'incorporated',
@@ -191,6 +211,19 @@ const UNAMBIGUOUS_LEGAL_FORMS = new Set([
   'gmbh',
   'pty',
   'pte',
+  // Europe (French, Italian/Romanian, Nordic, Dutch).
+  'sarl',
+  'sas',
+  'sasu',
+  'eurl',
+  'srl',
+  'aps',
+  'asa',
+  'as',
+  'ab',
+  'oy',
+  'oyj',
+  'bv',
 ]);
 
 /**

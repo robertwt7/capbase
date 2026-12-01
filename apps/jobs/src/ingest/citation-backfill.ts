@@ -2,8 +2,18 @@ import { Logger } from '@nestjs/common';
 import type { CitableType, SourceType } from '@repo/api';
 
 import { PrismaService } from '../prisma/prisma.service';
+import { BRREG } from '../sources/brreg/brreg.parser';
+import { BRREG_PUBLISHER, enhetUrl } from '../sources/brreg/brreg.urls';
 import { COMPANIES_HOUSE } from '../sources/companies-house/companies-house.parser';
 import { COMPANIES_HOUSE_PUBLISHER, companyUrl } from '../sources/companies-house/companies-house.urls';
+import { CORDIS } from '../sources/cordis/cordis.parser';
+import {
+  CORDIS_DATASET_TITLE,
+  CORDIS_DATASET_URL,
+  CORDIS_PUBLISHER,
+  projectReference as cordisProject,
+  projectUrl as cordisProjectUrl,
+} from '../sources/cordis/cordis.urls';
 import { INNOVATE_UK } from '../sources/innovate-uk/innovate-uk.parser';
 import {
   INNOVATE_UK_DATASET_TITLE,
@@ -12,6 +22,8 @@ import {
   projectReference,
 } from '../sources/innovate-uk/innovate-uk.urls';
 import { SBIR } from '../sources/sbir/sbir.parser';
+import { SIRENE } from '../sources/sirene/sirene.parser';
+import { SIRENE_PUBLISHER, uniteUrl } from '../sources/sirene/sirene.urls';
 import {
   SBIR_AWARD_DATA_URL,
   SBIR_DATASET_TITLE,
@@ -41,7 +53,10 @@ const CITED_COMPANY_SOURCES = [
   SBIR,
   SEC_S1,
   INNOVATE_UK,
+  CORDIS,
   COMPANIES_HOUSE,
+  BRREG,
+  SIRENE,
 ];
 
 const BATCH = 500;
@@ -266,6 +281,19 @@ class CitationBackfill {
           case INNOVATE_UK:
             // Same reasoning: no per-company page, so the dataset itself.
             return innovateUkTarget('company', row.id, null, row.updatedAt);
+          case CORDIS:
+            // CORDIS has a page per project, none per organisation: the dataset.
+            return {
+              entityType: 'company',
+              entityId: row.id,
+              url: CORDIS_DATASET_URL,
+              sourceType: 'Government dataset',
+              publisher: CORDIS_PUBLISHER,
+              title: CORDIS_DATASET_TITLE,
+              reference: null,
+              note: `PIC ${id}`,
+              retrievedAt: row.updatedAt,
+            };
           case COMPANIES_HOUSE:
             // The register publishes a page per company number.
             return {
@@ -275,6 +303,30 @@ class CitationBackfill {
               sourceType: 'Company registry',
               publisher: COMPANIES_HOUSE_PUBLISHER,
               title: `Companies House — company ${id}`,
+              reference: id,
+              retrievedAt: row.updatedAt,
+            };
+          case BRREG:
+            // The register publishes a page per organisation number.
+            return {
+              entityType: 'company',
+              entityId: row.id,
+              url: enhetUrl(id),
+              sourceType: 'Company registry',
+              publisher: BRREG_PUBLISHER,
+              title: `Brønnøysund Register Centre — organisation ${id}`,
+              reference: id,
+              retrievedAt: row.updatedAt,
+            };
+          case SIRENE:
+            // The public directory has a page per SIREN.
+            return {
+              entityType: 'company',
+              entityId: row.id,
+              url: uniteUrl(id),
+              sourceType: 'Company registry',
+              publisher: SIRENE_PUBLISHER,
+              title: `Sirene — SIREN ${id}`,
               reference: id,
               retrievedAt: row.updatedAt,
             };
@@ -300,7 +352,7 @@ class CitationBackfill {
       (cursor) =>
         this.prisma.fundingRound.findMany({
           where: {
-            externalSource: { in: [SEC_EDGAR, SEC_FORM_C, SBIR, INNOVATE_UK] },
+            externalSource: { in: [SEC_EDGAR, SEC_FORM_C, SBIR, INNOVATE_UK, CORDIS] },
             externalId: { not: null },
           },
           select: {
@@ -339,6 +391,22 @@ class CitationBackfill {
         // Nor has an Innovate UK award; its project number is the reference.
         if (row.externalSource === INNOVATE_UK) {
           return innovateUkTarget('round', row.id, projectReference(externalId), row.updatedAt);
+        }
+
+        // A CORDIS grant cites its project's page; no project id, no citation.
+        if (row.externalSource === CORDIS) {
+          const project = cordisProject(externalId);
+          if (!project) return null;
+          return {
+            entityType: 'round',
+            entityId: row.id,
+            url: cordisProjectUrl(project),
+            sourceType: 'Government dataset',
+            publisher: CORDIS_PUBLISHER,
+            title: `CORDIS project ${project}`,
+            reference: project,
+            retrievedAt: row.updatedAt,
+          };
         }
 
         // The accession alone cannot address a filing — EDGAR's archive path is

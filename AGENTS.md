@@ -7,8 +7,9 @@ Workspaces:
 - `apps/web` — Next.js 16 frontend (public site + `/admin` moderation portal).
 - `apps/api` — NestJS REST API (auth, moderation, public reads).
 - `apps/jobs` — NestJS worker that ingests public filings and bulk datasets (SEC
-  Form D on a daily cron; Innovate UK + Companies House on an opt-in monthly cron;
-  Form C, SBIR, Form S-1, Form ADV + its Schedule D funds, and Wikidata by hand).
+  Form D on a daily cron; Innovate UK, CORDIS, GLEIF, Companies House, Brønnøysund
+  and SIRENE on an opt-in monthly cron; Form C, SBIR, Form S-1, Form ADV + its
+  Schedule D funds, and Wikidata by hand).
 - `packages/api` (`@repo/api`) — shared domain types consumed by every app.
 - `packages/db` (`@repo/db`) — shared Prisma schema, migrations, seed, client.
 - `packages/{ui,eslint-config,jest-config,typescript-config}` — shared tooling.
@@ -534,7 +535,9 @@ per key, and the root layout deliberately sets neither, so a page without it (au
 `directoryCanonical(base, searchParams)` (`lib/list-params.ts`): a bare `?page=N` is
 self-canonical, any filter collapses to the bare URL. Company/firm stubs with non-empty
 public prose are indexable and in the sitemap (`indexable` on `CompanyDetailResponse` /
-`InvestorDetailResponse`); bare stubs stay `noindex`. Signed-out directories and search
+`InvestorDetailResponse`); bare stubs stay `noindex`. A thin register-only company
+(`Company.registryOnly`, see Database) is `noindex, follow` and out of the sitemap whatever its
+prose. Signed-out directories and search
 still omit partner-only entities. Thin person/investor profiles render
 `noindex, follow` and leave the sitemap; the API owns that rule (`indexable` on the detail
 response, `PERSON_INDEX_MIN_ROLES` in `@repo/api`, the same filter in each `listSlugs`) — the
@@ -1059,6 +1062,19 @@ count live (cheap), so there a stale key only misorders; investor cards show `ho
 there a stale key also shows as a wrong number until the next refresh. `make backfill-directory-counts` (`-prod`) fills
 or re-runs it by hand.
 
+**Register-only companies** (migration `company_registry_only`, additive):
+`Company.registryOnly` (indexed with `moderationStatus`) marks a row a register created
+(`REGISTRY_SOURCES`: `COMPANIES_HOUSE`, `SIRENE`, `BRREG`) that holds nothing else — no APPROVED
+round, role, holding, acquisition, exit, diversity signal or change proposal, and no company
+identifier outside the registers, `LEI` and `DOMAIN`. Such a profile is `noindex` and out of the
+sitemap (`SITEMAP_COMPANY`, both `indexable` expressions); any approved fact lifts it on the next
+refresh. Stored for the reason `holdingCount` is: the sitemap pages over every company.
+`refreshRegistryOnly(db, scope?)` (`@repo/db` `registry-only.ts`) is the one set-based definition
+(writes only changed rows; an empty scope writes nothing). Jobs run the full form at the end of
+every `IngestService.run` (never failing it); the API runs it scoped
+(`refreshRegistryOnlySafely`, `admin/directory-counts.ts`) after `AdminService.moderate` (the row's
+company) and every company merge/unmerge. `make backfill-registry-only` (`-prod`) fills or re-runs it.
+
 **Ingestion routing and repair tables** (migration `company_repair`, additive, private — never
 served by any API): `CompanyIngestBinding` (`(source, sourceCompanyId)` → company or a hold, with
 whitelisted evidence and policy version), `IngestRoundBinding` (deal → canonical round, OWN/DEDUP),
@@ -1349,7 +1365,7 @@ The column is ingest-only: it defaults to `Equity` and no contribution form sets
 
 ## Jobs (apps/jobs)
 
-NestJS worker (port 3002, health endpoint) with ten pluggable `IngestionSource`s
+NestJS worker (port 3002, health endpoint) with fourteen pluggable `IngestionSource`s
 (`src/sources/`, add OpenCorporates etc. later). A source contributes a
 `NormalizedRecord` whose `rounds[]` is **plural** — a Reg CF issuer runs several offerings and an
 SBIR grantee wins many awards, and one record per round would re-run the company upsert and let the
@@ -1363,8 +1379,11 @@ last one clobber `totalRaisedUsd`:
   feed — are **routed to `Fund`** rather than dropped: they carry the vintage,
   target and capital closed that Form ADV never asks for. Client sets
   `SEC_USER_AGENT`, throttles ≤10 req/s.
-- **WIKIDATA** — enrichment for the ~6.4k notable companies carrying investor
-  (P1951) statements: metadata (website/LinkedIn/HQ/sector), investors,
+- **WIKIDATA** — enrichment for the notable companies carrying investor
+  (P1951) statements, minus *project* items (P31 = Q170584: the EIB lists itself as investor
+  on ~5.6k motorways and water plants; `make purge-wikidata-projects`, dry run unless
+  `CONFIRM=yes`, removed the ones the old seed ingested): metadata (website/LinkedIn/HQ/sector),
+  identifiers (LEI, CIK, P2622 CH, P1616 SIREN, P2333 org number, P5785 PIC), investors,
   founders/CEOs, acquisitions, exits. Throttled ~1 req/s SPARQL
   (`WDQS_USER_AGENT`, defaults to `SEC_USER_AGENT`). No funding rounds. Also
   enumerates ~640 **investor firms** by P31 class (`investor-class-map.ts`),
@@ -1429,11 +1448,44 @@ last one clobber `totalRaisedUsd`:
   request through `util/zip-range.ts` like the ADV archives and **streamed**: only kept
   rows are materialised. Kept = active Private/Public Limited Companies filing FULL /
   GROUP / MEDIUM accounts (~90k), **plus every company number already held**
-  (`FetchOptions.knownCompanyNumbers` — grantees, Wikidata P2622) whatever its size.
+  (`FetchOptions.knownIdentifiers` — grantees, Wikidata P2622, GLEIF) whatever its size.
   `CH_SNAPSHOT=YYYY-MM-01` pins one; otherwise this month, then last month. Sector from
   `SICCode.SicText_1` via `companies-house/sic-sector.ts` (deterministic; holding
   companies and fund vehicles stay null). `stage` is `Public` for a PLC, `Late stage` for
   the size slice, `Seed` for a known small company. No rounds, no people.
+  **Every register tests its size slice before `known`**: the known set includes the source's
+  own rows from the last run, and a slice row read as `known` would be re-staged `Seed` by its
+  own-key update on every run.
+- **CORDIS** — EU research and innovation grants (FP7, H2020, Horizon Europe incl. the EIC
+  Accelerator) from three fixed-name programme zips (`CORDIS_PROGRAMMES`), range-read like
+  Companies House; `project.csv` then `organization.csv`, `;`-delimited. Private for-profit
+  participants only (`activityType = PRC`), one record per **PIC**, each participation a `Grant`
+  in EUR (`netEcContribution`, else `ecContribution`; ≤ 0 dropped) at the project start date's ECB
+  rate. A checksum-valid FR/NO VAT number yields the SIREN / organisation number it embeds
+  (`registerNumberFromVat`); the VAT itself is never stored (VAT groups share one). `stage` from
+  the `SME` flag. FP7's `project.csv` has under-escaped quotes: `util/csv.ts` reads a `"` that
+  does not open a field as a literal (Python's lenient rule), without which one stray quote
+  turned the rest of the file into a single field and OOM'd the worker.
+- **GLEIF** — the LEI golden copy (~3.5M rows, ~490 MB zip, range-read, header-checked by name,
+  only the needed columns materialised; `GLEIF_PUBLISH` pins one) as a **match-only crosswalk**:
+  records carry `matchOnly` and never create. A row is kept when its LEI, or the register number
+  its Registration Authority states (RA000585–7 → `COMPANIES_HOUSE`, RA000189/192 → `SIREN`,
+  RA000472/473 → `BRREG`, only when the legal jurisdiction is that register's country), is
+  already held; ANNULLED/DUPLICATE registrations and branches, funds and sole proprietors are
+  dropped. LEI on one row and register number on another is a held conflict + `identifier`
+  merge candidate. No citations (nothing it creates).
+- **BRREG** — Brønnøysund's Enhetsregisteret, the ~211 MB gzipped JSON array streamed through
+  `util/json-array.ts` (a depth-counting splitter) and written 500 records at a time: AS/ASA with
+  ≥ `BRREG_MIN_EMPLOYEES` (20) staff, not bankrupt or winding up, plus every org number held
+  (sole proprietorships `ENK` never: people). Sector via `registers/nace-sector.ts`. The contact
+  fields (`epostadresse`, `telefon`, `mobil`) are never read.
+- **SIRENE** — INSEE's register, two streamed passes: `StockUniteLegale` (keep active sociétés
+  commerciales `5xxx` at ≥ `SIRENE_MIN_TRANCHE` (`21`, 50+ staff) with open diffusion, plus every
+  SIREN held; sole traders `1xxx` and purged units never), then `StockEtablissement` for each
+  kept unit's head-office town (none when diffusion is `P` or the value is `[ND]`). The stable
+  data.gouv.fr URLs are redirect-resolved every run and a stock older than 45 days is refused.
+  Sector from the NAF 2025 column, else NAF rev. 2 / NAF25 (`nace-sector.ts` serves both
+  revisions). No person field (`prenom*`, `nom*`, `sexe*`) is read.
 - **PARTNER** — a bulk snapshot from a partner (firms — managers and LPs — with
   their people, funds with terms, portfolio companies with deals, LP commitments, fund
   metrics). **The partner is never named** anywhere in code, docs or public copy: the tag,
@@ -1509,7 +1561,10 @@ last one clobber `totalRaisedUsd`:
   source's own ids and provenance keys (`SOURCE_RECORD_SCHEMES`/`wantKey` — ~770k identifiers,
   ~360k keys) out of every run that does not include that source. Measured on the full local
   dataset: ~450 MB of indexes for a public-source run, the daily Form D run peaking at ~700 MB
-  RSS; before these changes it OOM'd. Re-measure before adding another bulk source.
+  RSS; before these changes it OOM'd. Re-measure before adding another bulk source. A
+  non-streaming source that sets no `usesKnownIdentifiers` is fetched **before** the indexes
+  load, so its parse garbage never shares the heap with them; one that sets it (the registers,
+  GLEIF) gets `knownIdentifiers` built from the loaded index.
 
 The `@nestjs/schedule` cron (`CRON_SCHEDULE`) runs `INGEST_SOURCES` (default
 SEC Form D only). A second, **monthly** job (`MONTHLY_CRON_SCHEDULE`, default `0 3 10 * *`)
@@ -1518,18 +1573,20 @@ runs `MONTHLY_INGEST_SOURCES` and then the citation pass in-process
 registered at all while `MONTHLY_INGEST_SOURCES` is empty**, pings its own
 `MONTHLY_INGEST_HEARTBEAT_URL`, and shares the daily job's `running` flag and lock. Every
 other source is a snapshot run by hand. **A multi-source run follows `IngestModule`
-registration order, not the env's order** — `INNOVATE_UK` is registered before
-`COMPANIES_HOUSE`, and both after `WIKIDATA`, so the register sweep already knows every
-number it must keep. Cron and `backfill.ts`
+registration order, not the env's order**: `… WIKIDATA … SBIR, INNOVATE_UK, CORDIS, GLEIF,
+COMPANIES_HOUSE, BRREG, SIRENE, PARTNER, SEC_S1`. The grant sources run before the registers so
+the sweeps know every number to keep; GLEIF sits between, seeing CORDIS's numbers and attaching
+LEI-stated ones the registers then see. A register's own new rows reach GLEIF on its next run
+(so a first load runs GLEIF twice: `make ingest-eu`). Cron and `backfill.ts`
 share a Postgres advisory lock (`ingest/ingest-lock.ts`, a dedicated `pg` client because
 advisory locks are per-session): a cron tick skips while a backfill runs, and a backfill
 exits 75 while the cron runs. Failed ingests are reported to GlitchTip; a cron run that
 **succeeds** POSTs `INGEST_HEARTBEAT_URL` (a dead man's switch, no-op if unset), so a cron
 that never fires alerts too. Failed and skipped runs send no ping. Backfills:
-`make ingest DAYS=N LIMIT=N SOURCE=all|SEC_EDGAR|WIKIDATA|SEC_ADV|SEC_ADV_FUNDS|SEC_FORM_C|SBIR|INNOVATE_UK|COMPANIES_HOUSE|SEC_S1|PARTNER`
+`make ingest DAYS=N LIMIT=N SOURCE=all|SEC_EDGAR|WIKIDATA|SEC_ADV|SEC_ADV_FUNDS|SEC_FORM_C|SBIR|INNOVATE_UK|CORDIS|GLEIF|COMPANIES_HOUSE|BRREG|SIRENE|SEC_S1|PARTNER`
 (→ `node dist/backfill [days] [limit] [source]`), plus `make ingest-investors`
 (ADV + Wikidata firms), `make ingest-funds` (ADV Schedule D), `make ingest-uk` (Innovate UK →
-Companies House) and `make ingest-all`
+Companies House), `make ingest-eu` (CORDIS → GLEIF → BRREG → SIRENE → GLEIF) and `make ingest-all`
 (everything, in a **forced order**: managers → their funds → the Form D walk that
 dates and sizes them). All ingested rows — companies, rounds, the child entities
 (people/investors/acquisitions/exits), standalone investor firms and funds —
@@ -1553,9 +1610,13 @@ one row (two rows → **conflict**: the record is skipped, a REVIEW_REQUIRED bin
 record-id scheme (`PARTNER`) that no binding confirms is a legacy alias that cannot vouch for
 itself → **held**; a domain held by **exactly one** live row (column or DOMAIN identifier — not
 first-wins) associates unless that row holds a different record of the same source, a different
-`COMPANIES_HOUSE` number, or an uncertified partner alias (held); otherwise **create**. A name
-match is only a review proposal: `companyIdentityKey` (strips at most one unambiguous legal form —
-it keeps "Ag", so "Indigo Ag Inc." ≠ "Indigo"), country-compatible (`countriesCompatible`), at most
+number in any register scheme (`REGISTER_SCHEMES` in `@repo/api`: `COMPANIES_HOUSE`, `SIREN`,
+`BRREG` — `registerClash`; on the identifier route that is a conflict), or an uncertified partner
+alias (held); otherwise **create** — or, for a `matchOnly` record (GLEIF), skip and count
+(`matchOnlySkipped`). `PIC` is not a register scheme: one entity can hold two. A name
+match is only a review proposal: `companyIdentityKey` (strips at most one unambiguous trailing
+legal form, EU ones included — `sarl`, `sas`, `asa`, `as`, `ab`, `oy`, `bv`…; it keeps `ag`, `sa`,
+`nv`, `spa`, `se`, so "Indigo Ag Inc." ≠ "Indigo"), country-compatible (`countriesCompatible`), at most
 `NAME_CANDIDATE_LIMIT` holders → `name` merge candidates. The broad `normalizeName` survives for
 review suggestions only. A structural match writes a RESOLVED binding (bindings resolve through
 merge tombstones at index load, so admin merge/unmerge needs no binding rewrite). Ingest never moves
@@ -1598,13 +1659,16 @@ skipped.
 last step of `ingest-all`) mints `Source`/`Citation` rows for the whole corpus with **no network
 access** — the URLs are constructed from stored identifiers via `sources/sec-edgar/edgar.urls.ts`,
 `sources/sbir/sbir.urls.ts`, `sources/sec-s1/s1.urls.ts`, `sources/innovate-uk/innovate-uk.urls.ts`,
-`sources/companies-house/companies-house.urls.ts` and
+`sources/companies-house/companies-house.urls.ts`, `sources/cordis/cordis.urls.ts`,
+`sources/brreg/brreg.urls.ts`, `sources/sirene/sirene.urls.ts` and
 `sources/wikidata/wikidata.urls.ts` (CIK + accession → the Form D archive path, QID →
 the Wikidata page, CRD → the IAPD firm summary, EDGAR file number → the Reg CF offering,
-CIK → a filer's Form C / S-1 history, company number → the Companies House page, rendered
-`[REG]` as `sourceType: 'Company registry'`). SBIR and Innovate UK have no derivable per-award
-page, so those rows cite the **dataset itself** (`sourceType: 'Government dataset'`, rendered
-`[GOV]`) with the contract / project number on the citation note. Idempotent, so re-run it after each
+CIK → a filer's Form C / S-1 history, company number / org number / SIREN → the Companies House /
+Brønnøysund / annuaire-entreprises page, rendered `[REG]` as `sourceType: 'Company registry'`, a
+CORDIS grant → its project page). SBIR, Innovate UK and CORDIS publish no per-company page, so
+those companies (and SBIR / Innovate UK awards) cite the **dataset itself** (`sourceType:
+'Government dataset'`, rendered `[GOV]`) with the contract / project number / PIC on the citation
+note. A new source must get its own `case` there: the company walk's `default` is Wikidata. Idempotent, so re-run it after each
 ingest. A row with no derivable URL is skipped and counted rather than given a guessed
 link. `INGEST_RECORD_REVISIONS=false` turns off timeline writes for a from-scratch
 rebuild (see `docs/DATA_REBUILD.md`).

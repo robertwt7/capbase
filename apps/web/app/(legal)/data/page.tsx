@@ -8,11 +8,11 @@ import { DATA_LICENSE_URL, SOURCE_URL, SUPPORT_EMAIL } from '@/lib/site';
 export const metadata: Metadata = {
   title: 'Data & Sources',
   description:
-    'Where Capbase data comes from — public records (SEC EDGAR, SBIR.gov, Wikidata), data provided by partners, and community contributions — the terms each source carries, the CC BY-NC 4.0 data licence, and how to cite Capbase.',
+    'Where Capbase data comes from — public records (SEC EDGAR, SBIR.gov, Wikidata, CORDIS, GLEIF and the French and Norwegian company registers), data provided by partners, and community contributions — the terms each source carries, the CC BY-NC 4.0 data licence, and how to cite Capbase.',
   ...canonical('/data'),
 };
 
-const LAST_UPDATED = '1 November 2026';
+const LAST_UPDATED = '1 December 2026';
 
 // One entry per ingested source. Keep in step with apps/jobs/src/sources/ —
 // a new source is not live until it is listed here with its terms.
@@ -64,6 +64,60 @@ const SOURCES: { name: string; tag: string; covers: string; terms: ReactNode }[]
       <>
         Structured data in Wikidata is dedicated to the public domain under{' '}
         <a href="https://creativecommons.org/publicdomain/zero/1.0/">CC0 1.0</a>.
+      </>
+    ),
+  },
+  {
+    name: 'CORDIS — EU research and innovation projects',
+    tag: 'GOV',
+    covers:
+      'EU research and innovation grants to companies under FP7, Horizon 2020 and Horizon Europe (the EIC Accelerator included), in euros, with each participant’s identification code.',
+    terms: (
+      <>
+        © European Union, CORDIS,{' '}
+        <a href="https://creativecommons.org/licenses/by/4.0/">CC BY 4.0</a> (see the{' '}
+        <a href="https://cordis.europa.eu/about/legal/en">CORDIS legal notice</a>).
+      </>
+    ),
+  },
+  {
+    name: 'GLEIF — Legal Entity Identifiers',
+    tag: 'LEI',
+    covers:
+      'Legal Entity Identifiers and the company-register numbers they record, used only to join records we already hold.',
+    terms: (
+      <>
+        GLEIF LEI data,{' '}
+        <a href="https://www.gleif.org/en/meta/lei-data-terms-of-use">CC0</a>. GLEIF does not
+        endorse Capbase.
+      </>
+    ),
+  },
+  {
+    name: 'Brønnøysund Register Centre — Central Coordinating Register',
+    tag: 'REG',
+    covers:
+      'Norwegian limited companies above a size threshold, and every Norwegian company already on Capbase: name, town, founding date, employees and industry.',
+    terms: (
+      <>
+        Contains data under the{' '}
+        <a href="https://data.norge.no/nlod/en/2.0">
+          Norwegian Licence for Open Government Data (NLOD)
+        </a>{' '}
+        distributed by Brønnøysundregistrene.
+      </>
+    ),
+  },
+  {
+    name: 'INSEE — base Sirene',
+    tag: 'REG',
+    covers:
+      'French companies above a size threshold, and every French company already on Capbase: name, head-office town, creation date and activity. Sole traders are never read.',
+    terms: (
+      <>
+        Source: INSEE, base Sirene,{' '}
+        <a href="https://www.etalab.gouv.fr/licence-ouverte-open-licence/">Licence Ouverte 2.0</a>,
+        updated monthly. Each monthly update honours the latest diffusion status of every unit.
       </>
     ),
   },
@@ -195,8 +249,10 @@ export default function DataPage() {
       </p>
       <p>
         That licence cannot take away rights you already have. Facts from SEC filings and SBIR.gov
-        are public-domain government records, and Wikidata is CC0: taken from the original source,
-        they are yours to use however you like. For commercial use of the Capbase database itself,
+        are public-domain government records, and Wikidata and GLEIF are CC0: taken from the
+        original source, they are yours to use however you like. CORDIS (CC BY 4.0), Sirene
+        (Licence Ouverte 2.0) and the Brønnøysund registers (NLOD 2.0) are open too, under the
+        attribution their own terms ask for. For commercial use of the Capbase database itself,
         write to <a href={`mailto:${SUPPORT_EMAIL}`}>{SUPPORT_EMAIL}</a>.
       </p>
       <p>

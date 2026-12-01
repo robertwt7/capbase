@@ -213,6 +213,12 @@ export interface NormalizedRecord {
    */
   roundDedup?: 'skip' | 'enrich';
 
+  /** Enrich an existing company only — never create one. For a crosswalk source
+   *  (GLEIF) whose records exist to attach identifiers to rows already held. A
+   *  record that would create is skipped and counted (`matchStats.matchOnlySkipped`);
+   *  a conflict or hold is still recorded as for any record. */
+  matchOnly?: boolean;
+
   people?: NormalizedPerson[];
   investors?: NormalizedInvestor[];
   acquisitions?: NormalizedAcquisition[];
@@ -413,10 +419,12 @@ export interface FetchOptions {
    *  uses it to discard filings by managers we don't hold, before they cost
    *  any memory. Absent for sources that produce no funds. */
   knownManagerCrds?: ReadonlySet<string>;
-  /** Companies House numbers already held as COMPANIES_HOUSE identifiers on
-   *  company rows. The bulk register source keeps these regardless of its size
-   *  filter, so a grantee or Wikidata company is always enriched. */
-  knownCompanyNumbers?: ReadonlySet<string>;
+  /** Register numbers (REGISTER_SCHEMES) and LEIs already held as identifiers on
+   *  company rows, per scheme. A bulk register source keeps these regardless of
+   *  its size filter, so a grantee or Wikidata company is always enriched; the
+   *  crosswalk (GLEIF) keeps only rows that can match. Passed only to a source
+   *  that sets `usesKnownIdentifiers`. */
+  knownIdentifiers?: ReadonlyMap<IdentifierScheme, ReadonlySet<string>>;
 }
 
 /** Contract every ingestion source implements. */
@@ -426,6 +434,9 @@ export interface IngestionSource {
    *  "all sources" run — for a licensed snapshot that must be loaded on
    *  purpose. */
   readonly explicitOnly?: boolean;
+  /** Build `FetchOptions.knownIdentifiers` for this source (it costs a pass over
+   *  the company crosswalk, so only the register and crosswalk sources ask). */
+  readonly usesKnownIdentifiers?: boolean;
   fetch(opts: FetchOptions): Promise<NormalizedRecord[]>;
   /** Sources that publish an investor universe implement this too. Keeping it on
    *  the same interface means one DI token and one INGEST_SOURCES env var. */

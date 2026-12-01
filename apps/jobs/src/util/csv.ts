@@ -20,6 +20,19 @@ export function parseCsv(text: string): CsvRow[] {
   return out;
 }
 
+export interface CsvParserOptions {
+  /** Field separator; one character. Default `,` (CORDIS ships `;`). */
+  delimiter?: string;
+  /** Materialise only these columns on each row (by header name). For a wide
+   *  file (GLEIF's 338 columns) building every key of every row is most of the
+   *  parse cost. Absent: every column. */
+  columns?: readonly string[];
+  /** Called once with the trimmed header row, before any data row. Throw to
+   *  refuse a file whose layout changed — a missing column must fail loudly,
+   *  not read as blank on every row. */
+  onHeader?: (keys: string[]) => void;
+}
+
 export interface CsvParser {
   /** Feed a chunk. Boundaries may fall anywhere, including mid-field,
    *  mid-quote and between the CR and LF of a CRLF. */
@@ -36,8 +49,16 @@ export interface CsvParser {
  * worker's memory limit is 1536m and the row objects alone would not fit.
  * Aggregating as rows arrive keeps peak memory in the low hundreds of MB.
  */
-export function createCsvParser(onRow: (row: CsvRow) => void): CsvParser {
+export function createCsvParser(
+  onRow: (row: CsvRow) => void,
+  { delimiter = ',', columns, onHeader }: CsvParserOptions = {},
+): CsvParser {
+  if (delimiter.length !== 1 || delimiter === '"' || delimiter === '\n' || delimiter === '\r') {
+    throw new Error(`Unsupported CSV delimiter ${JSON.stringify(delimiter)}`);
+  }
   let keys: string[] | null = null;
+  /** [index, key] for the columns a row materialises. */
+  let picked: [number, string][] = [];
   let row: string[] = [];
   let field = '';
   let quoted = false;
@@ -48,20 +69,31 @@ export function createCsvParser(onRow: (row: CsvRow) => void): CsvParser {
   /** True when the previous chunk ended on a CR, whose LF may open the next. */
   let pendingCr = false;
   let started = false;
+  /** Nothing of the current field read yet: only here does a `"` open a
+   *  quoted field. Anywhere else an unquoted `"` is a literal character — the
+   *  lenient reading Python's csv module takes. Without it one under-escaped
+   *  quote in free text (CORDIS's FP7 project objectives) flips the parity of
+   *  every quote after it, and the rest of the file reads as one field. */
+  let atFieldStart = true;
 
   const endField = (): void => {
     row.push(field);
     field = '';
+    atFieldStart = true;
   };
 
   const endRow = (): void => {
     endField();
     // Ignore blank lines between records.
     if (row.length > 1 || row[0] !== '') {
-      if (keys === null) keys = row.map((h) => h.trim());
-      else {
+      if (keys === null) {
+        keys = row.map((h) => h.trim());
+        onHeader?.(keys);
+        const wanted = columns ? new Set(columns) : null;
+        picked = [...keys.entries()].filter(([, k]) => !wanted || wanted.has(k));
+      } else {
         const out: CsvRow = {};
-        for (const [i, key] of keys.entries()) out[key] = (row[i] ?? '').trim();
+        for (const [i, key] of picked) out[key] = (row[i] ?? '').trim();
         onRow(out);
       }
     }
@@ -94,13 +126,18 @@ export function createCsvParser(onRow: (row: CsvRow) => void): CsvParser {
         continue;
       }
 
-      if (ch === '"') quoted = true;
-      else if (ch === ',') endField();
+      if (ch === '"' && atFieldStart) {
+        quoted = true;
+        atFieldStart = false;
+      } else if (ch === delimiter) endField();
       else if (ch === '\n') endRow();
       else if (ch === '\r') {
         endRow();
         pendingCr = true;
-      } else field += ch;
+      } else {
+        field += ch;
+        atFieldStart = false;
+      }
     }
   };
 

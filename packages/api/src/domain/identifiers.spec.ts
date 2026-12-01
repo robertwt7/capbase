@@ -1,9 +1,11 @@
 import {
   IDENTIFIABLE_TYPES,
   IDENTIFIER_SCHEMES,
+  REGISTER_SCHEMES,
   identifierUrl,
   linkedIdentifierUrl,
   normalizeIdentifier,
+  registerNumberFromVat,
   type IdentifierScheme,
 } from './identifiers';
 
@@ -161,6 +163,54 @@ describe('normalizeIdentifier', () => {
     });
   });
 
+  describe('PIC', () => {
+    it('keeps nine digits, whitespace stripped', () => {
+      expect(normalizeIdentifier('PIC', '999999999')).toBe('999999999');
+      expect(normalizeIdentifier('PIC', '999 999 999')).toBe('999999999');
+    });
+
+    it('rejects the wrong length and zero', () => {
+      expect(normalizeIdentifier('PIC', '99999999')).toBeNull();
+      expect(normalizeIdentifier('PIC', '9999999999')).toBeNull();
+      expect(normalizeIdentifier('PIC', '000000000')).toBeNull();
+      expect(normalizeIdentifier('PIC', 'PIC999999')).toBeNull();
+    });
+
+    it('has no public page', () => {
+      expect(identifierUrl('PIC', '999999999')).toBeNull();
+    });
+  });
+
+  describe('SIREN', () => {
+    it('accepts Luhn-valid SIRENs', () => {
+      expect(normalizeIdentifier('SIREN', '552081317')).toBe('552081317'); // EDF
+      expect(normalizeIdentifier('SIREN', '542051180')).toBe('542051180'); // TotalEnergies
+      expect(normalizeIdentifier('SIREN', '552120222')).toBe('552120222'); // Société Générale
+      expect(normalizeIdentifier('SIREN', '356000000')).toBe('356000000'); // La Poste
+      expect(normalizeIdentifier('SIREN', '552 081 317')).toBe('552081317');
+    });
+
+    it('rejects a failed checksum, the wrong length and zero', () => {
+      expect(normalizeIdentifier('SIREN', '552081318')).toBeNull();
+      expect(normalizeIdentifier('SIREN', '55208131')).toBeNull();
+      expect(normalizeIdentifier('SIREN', '000000000')).toBeNull();
+    });
+  });
+
+  describe('BRREG', () => {
+    it('accepts mod-11-valid organisation numbers', () => {
+      expect(normalizeIdentifier('BRREG', '923609016')).toBe('923609016'); // Equinor
+      expect(normalizeIdentifier('BRREG', '810034882')).toBe('810034882');
+      expect(normalizeIdentifier('BRREG', '923 609 016')).toBe('923609016');
+    });
+
+    it('rejects a failed checksum, the wrong length and zero', () => {
+      expect(normalizeIdentifier('BRREG', '923609017')).toBeNull();
+      expect(normalizeIdentifier('BRREG', '92360901')).toBeNull();
+      expect(normalizeIdentifier('BRREG', '000000000')).toBeNull();
+    });
+  });
+
   describe('PARTNER', () => {
     it('keeps an opaque id as published, trimmed', () => {
       expect(normalizeIdentifier('PARTNER', ' 12345 ')).toBe('12345');
@@ -206,6 +256,9 @@ describe('normalizeIdentifier', () => {
       UEI: 'zqggha8hkdm7',
       DUNS: '80736155',
       COMPANIES_HOUSE: 'sc 123456',
+      PIC: '999 999 999',
+      SIREN: '552 081 317',
+      BRREG: '923 609 016',
       DOMAIN: 'https://www.acme.com/about',
       PARTNER: ' fm-overdrive-12 ',
     };
@@ -239,6 +292,12 @@ describe('identifierUrl', () => {
     expect(identifierUrl('COMPANIES_HOUSE', '05002194')).toBe(
       'https://find-and-update.company-information.service.gov.uk/company/05002194',
     );
+    expect(identifierUrl('SIREN', '552081317')).toBe(
+      'https://annuaire-entreprises.data.gouv.fr/entreprise/552081317',
+    );
+    expect(identifierUrl('BRREG', '923609016')).toBe(
+      'https://virksomhet.brreg.no/nb/oppslag/enheter/923609016',
+    );
     expect(identifierUrl('DOMAIN', 'acme.com')).toBe('https://acme.com');
   });
 
@@ -254,7 +313,54 @@ describe('identifierUrl', () => {
   });
 });
 
+describe('registerNumberFromVat', () => {
+  it('reads the SIREN out of a French VAT number whose key checks', () => {
+    expect(registerNumberFromVat('FR', 'FR32319632790')).toEqual({
+      scheme: 'SIREN',
+      value: '319632790',
+    });
+    expect(registerNumberFromVat('fr', 'FR 32 319 632 790')).toEqual({
+      scheme: 'SIREN',
+      value: '319632790',
+    });
+  });
+
+  it('refuses a French VAT number with a wrong key or an invalid SIREN', () => {
+    expect(registerNumberFromVat('FR', 'FR33319632790')).toBeNull();
+    // Luhn-invalid SIREN with a key computed for it anyway.
+    const bad = '552081318';
+    const key = String((12 + 3 * (Number(bad) % 97)) % 97).padStart(2, '0');
+    expect(registerNumberFromVat('FR', `FR${key}${bad}`)).toBeNull();
+    // Letter keys (the newer FR format for some entities) are not read.
+    expect(registerNumberFromVat('FR', 'FRAB319632790')).toBeNull();
+  });
+
+  it('reads the organisation number out of a Norwegian VAT number', () => {
+    expect(registerNumberFromVat('NO', 'NO925971154MVA')).toEqual({
+      scheme: 'BRREG',
+      value: '925971154',
+    });
+    expect(registerNumberFromVat('NO', 'NO923609016')).toEqual({
+      scheme: 'BRREG',
+      value: '923609016',
+    });
+    expect(registerNumberFromVat('NO', 'NO923609017MVA')).toBeNull();
+  });
+
+  it('is null for any other country or a prefix that disagrees', () => {
+    expect(registerNumberFromVat('DE', 'DE123456789')).toBeNull();
+    expect(registerNumberFromVat('FR', 'NO925971154MVA')).toBeNull();
+    expect(registerNumberFromVat('NO', 'FR32319632790')).toBeNull();
+    expect(registerNumberFromVat('FR', '')).toBeNull();
+  });
+});
+
 describe('vocabularies', () => {
+  it('lists the register schemes, each a known identifier scheme', () => {
+    expect(REGISTER_SCHEMES).toEqual(['COMPANIES_HOUSE', 'SIREN', 'BRREG']);
+    for (const s of REGISTER_SCHEMES) expect(IDENTIFIER_SCHEMES).toContain(s);
+  });
+
   it('lists every scheme exactly once', () => {
     expect(new Set(IDENTIFIER_SCHEMES).size).toBe(IDENTIFIER_SCHEMES.length);
   });

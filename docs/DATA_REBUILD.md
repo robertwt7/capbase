@@ -17,6 +17,10 @@ empty Postgres with the commands below — locally or on production.
 | `SEC_S1` | **Investor→company edges only**, from S-1 principal-stockholder tables | Document walk from `S1_START_DATE` | ~1,000 filings/year |
 | `INNOVATE_UK` | UK businesses + their Innovate UK awards (`kind: 'Grant'` in GBP, Innovation Loans as `Debt`), from UKRI's two funded-projects workbooks | Full snapshot, refreshed in place | 20.9k companies, 44.4k awards (£10.2bn) |
 | `COMPANIES_HOUSE` | UK companies: the register's large-company slice (FULL/GROUP/MEDIUM accounts) **plus every company number already held** | Monthly full snapshot | ~107k kept of 5.7M rows |
+| `CORDIS` | EU-funded private companies (any country) + their FP7 / H2020 / Horizon Europe grants (`kind: 'Grant'` in EUR), keyed on the PIC; SIREN / org number read from FR / NO VAT numbers | Monthly full snapshot | 47.6k firms, 127k grants (Dec 2026) |
+| `GLEIF` | **Identifiers only** (match-only): LEIs and register numbers attached to companies already held | Golden copy, three times a day | 3.5M LEIs scanned |
+| `BRREG` | Norwegian companies: AS/ASA with ≥ 20 employees **plus every organisation number held** | Nightly full file | ≈17.4k slice |
+| `SIRENE` | French companies: active sociétés commerciales with 50+ staff **plus every SIREN held**, head-office town from the establishments file | Monthly stock | ≈28M + ≈40M rows scanned |
 
 Two properties make this reproducible:
 
@@ -132,6 +136,24 @@ amount at the ECB reference rate on the project's start date (`util/fx.ts`, the 
 rate history downloaded once per run). Grants stay out of the market tape exactly
 like SBIR's; the 345 Innovation Loans are `Debt`, so they count as raised capital.
 
+**The EU sources join on register numbers, and their order matters too.** CORDIS
+keys a grantee on its PIC and, when its French or Norwegian VAT number checks, records
+the SIREN / organisation number the VAT embeds (never the VAT itself: VAT groups share
+one). GLEIF never creates a company: it attaches an LEI and the register number its
+Registration Authority states to a row we already hold. The registers then keep every
+number held. Hence `CORDIS → GLEIF → COMPANIES_HOUSE → BRREG → SIRENE`, and GLEIF a
+second time at the end of a first load so it reaches the registers' own new rows
+(`make ingest-eu`). Two different numbers in one register scheme are two companies,
+whatever their names (`REGISTER_SCHEMES`). Register-only rows are `noindex` and out of
+the sitemap (`Company.registryOnly`, refreshed at the end of every run and by
+`make backfill-registry-only`).
+
+**Wikidata projects are not companies.** The EIB lists itself as investor (P1951)
+on ~5.6k *project* items, which the old seed ingested; the seed now excludes
+`P31 = Q170584`, and `make purge-wikidata-projects` (dry run; `CONFIRM=yes`
+deletes; skips any row a human or another source touched) removes the old ones.
+It is a one-shot correction, not part of `ingest-all`.
+
 **Country is derived, never guessed.** `countryCode` is written by each source from a
 structured field and backfilled for older rows by `make backfill-geography` (no
 network, only `countryCode IS NULL` rows). Wikidata rows whose item has no P17 stay
@@ -147,6 +169,20 @@ pipeline; rehearse them locally under the same ceiling:
 cd apps/jobs && node --max-old-space-size=540 dist/backfill.js 1 1000000 INNOVATE_UK
 cd apps/jobs && node --max-old-space-size=540 dist/backfill.js 1 1000000 COMPANIES_HOUSE
 ```
+
+The EU sources, measured on the full local dataset (Dec 2026) under
+`--max-old-space-size=540`:
+
+| Source | Scanned | Kept | Duration | Peak RSS |
+|---|---|---|---|---|
+| CORDIS | 470k participations, 85.6k projects | 47.6k firms, 127k grants | 16m37s | 752 MB |
+| GLEIF | 3.51M LEIs | 24.8k (first pass), 36.4k (second) | 4m47s | 756–774 MB (one re-run 1.55 GB, not reproduced) |
+| BRREG | 1.18M units | 17.8k | 9m56s | 766 MB |
+| SIRENE | 30.4M units + 44.7M establishments | 41.4k (39.3k slice, 2.1k held) | 17m12s | 873 MB |
+
+A non-streaming source that needs no crosswalk (CORDIS) fetches *before* the match
+indexes load, so its parse never shares the heap with them; the registers stream
+500 records at a time.
 
 ## Full rebuild, local
 
@@ -300,12 +336,14 @@ make ingest-prod DAYS=1 LIMIT=1000000 SOURCE=WIKIDATA
 make ingest-prod DAYS=1 LIMIT=1000000 SOURCE=SEC_FORM_C
 make ingest-prod DAYS=1 LIMIT=1000000 SOURCE=SBIR
 make ingest-uk-prod             # Innovate UK → Companies House (after WIKIDATA)
+make ingest-eu-prod             # CORDIS → GLEIF → BRREG → SIRENE → GLEIF
 make ingest-prod DAYS=1 LIMIT=1000000 SOURCE=SEC_S1
 make backfill-sectors-prod
 make backfill-geography-prod    # countryCode for rows a source didn't stamp
 make backfill-identifiers-prod  # the CIK/QID/CRD/UEI crosswalk
 make backfill-people-prod       # one Person per human, from the role rows
 make merge-candidates-prod      # propose duplicate pairs for the admin queue
+make backfill-registry-only-prod  # register-only rows out of the sitemap
 make backfill-citations-prod    # source links for every ingested row
 ```
 

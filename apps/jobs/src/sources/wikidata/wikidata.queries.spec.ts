@@ -9,6 +9,7 @@ import {
   investorFirmsQuery,
   investorsQuery,
   peopleQuery,
+  projectItemsQuery,
   seedQuery,
 } from './wikidata.queries';
 
@@ -33,6 +34,16 @@ describe('query builders', () => {
   it('seed query selects companies with investor (P1951) statements', () => {
     expect(seedQuery()).toContain('wdt:P1951');
     expect(seedQuery()).toContain('SELECT DISTINCT ?company');
+  });
+
+  it('seed query excludes project items (the EIB’s P1951 statements on projects)', () => {
+    expect(seedQuery()).toContain('FILTER NOT EXISTS { ?company wdt:P31 wd:Q170584 }');
+  });
+
+  it('project query lists the project items carrying an investor statement', () => {
+    const q = projectItemsQuery();
+    expect(q).toContain('?p wdt:P31 wd:Q170584');
+    expect(q).toContain('?p wdt:P1951 ?i');
   });
 
   it.each([
@@ -100,6 +111,14 @@ describe('query builders', () => {
     expect(q).toContain('wdt:P5531'); // SEC CIK
   });
 
+  it('details query asks for the SIREN, Norwegian organisation number and EU PIC', () => {
+    const q = detailsQuery(qids);
+    expect(q).toContain('OPTIONAL { ?company wdt:P1616 ?siren . }');
+    expect(q).toContain('OPTIONAL { ?company wdt:P2333 ?orgnr . }');
+    expect(q).toContain('OPTIONAL { ?company wdt:P5785 ?pic . }');
+    expect(q).toMatch(/SELECT .*\?siren \?orgnr \?pic/);
+  });
+
   it('reads the ticker off the listing statement, so the exchange comes with it', () => {
     // A bare symbol is not an identifier: AAPL on two exchanges is two
     // instruments. Wikidata puts the EXCHANGE on the statement (P414) and the
@@ -139,5 +158,12 @@ describe('investorFirmsQuery', () => {
     const q = investorFirmsQuery();
     expect(q).toContain('wdt:P1278');
     expect(q).toContain('wdt:P5531');
+  });
+
+  it('asks firms for the EU register identifiers too', () => {
+    const q = investorFirmsQuery();
+    expect(q).toContain('OPTIONAL { ?investor wdt:P1616 ?siren . }');
+    expect(q).toContain('OPTIONAL { ?investor wdt:P2333 ?orgnr . }');
+    expect(q).toContain('OPTIONAL { ?investor wdt:P5785 ?pic . }');
   });
 });

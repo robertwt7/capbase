@@ -1,5 +1,5 @@
 import type { Logger } from '@nestjs/common';
-import { refreshDirectoryCounts, type DirectoryCountScope } from '@repo/db';
+import { refreshDirectoryCounts, refreshRegistryOnly, type DirectoryCountScope } from '@repo/db';
 import * as Sentry from '@sentry/nestjs';
 
 import type { PrismaService } from '../prisma/prisma.service';
@@ -20,5 +20,26 @@ export async function refreshCountsSafely(
       err instanceof Error ? err.stack : String(err),
     );
     Sentry.captureException(err, { tags: { admin: 'directory-counts' } });
+  }
+}
+
+/** Recompute `Company.registryOnly` for the companies a decision or merge
+ *  touched (an approved round lifts a register-only profile back into the
+ *  sitemap). Same contract as `refreshCountsSafely`: after the commit, never
+ *  throws — a stale flag heals on the next ingest's full pass. */
+export async function refreshRegistryOnlySafely(
+  prisma: PrismaService,
+  companyIds: string[],
+  logger: Logger,
+): Promise<void> {
+  if (companyIds.length === 0) return;
+  try {
+    await refreshRegistryOnly(prisma, { companyIds });
+  } catch (err) {
+    logger.error(
+      'Failed to refresh the registry-only flag after a decision',
+      err instanceof Error ? err.stack : String(err),
+    );
+    Sentry.captureException(err, { tags: { admin: 'registry-only' } });
   }
 }

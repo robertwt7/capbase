@@ -16,7 +16,7 @@ const company = (id: string, over: Partial<CandidateEvidence> = {}): CandidateEv
   externalId: `own-${id}`,
   recordIds: [],
   unresolvedAliases: [],
-  companyNumber: null,
+  registerNumbers: {},
   countryCode: null,
   ...over,
 });
@@ -30,7 +30,7 @@ function input(over: Partial<MatchInput> = {}): MatchInput {
     legalHits: new Map(),
     recordHits: new Map(),
     domainHolders: [],
-    companyNumber: null,
+    registerNumbers: {},
     candidates: new Map(),
     ...over,
   };
@@ -95,8 +95,8 @@ describe('decideCompanyMatch', () => {
       decideCompanyMatch(
         input({
           legalHits: new Map([['WIKIDATA:Q1', 'c-a']]),
-          companyNumber: '00610201',
-          candidates: withCandidates(company('c-a', { companyNumber: '01393773' })),
+          registerNumbers: { COMPANIES_HOUSE: '00610201' },
+          candidates: withCandidates(company('c-a', { registerNumbers: { COMPANIES_HOUSE: '01393773' } })),
         }),
       ),
     ).toMatchObject({ kind: 'conflict', reason: 'company-number-differs' });
@@ -160,12 +160,79 @@ describe('decideCompanyMatch', () => {
       decideCompanyMatch(
         input({
           source: 'COMPANIES_HOUSE',
-          companyNumber: '00610201',
+          registerNumbers: { COMPANIES_HOUSE: '00610201' },
           domainHolders: ['c-1'],
-          candidates: withCandidates(company('c-1', { companyNumber: '01393773' })),
+          candidates: withCandidates(company('c-1', { registerNumbers: { COMPANIES_HOUSE: '01393773' } })),
         }),
       ),
     ).toMatchObject({ kind: 'create', reason: 'company-number-differs' });
+  });
+
+  it('a domain on a row with a different SIREN creates (two French legal entities)', () => {
+    expect(
+      decideCompanyMatch(
+        input({
+          source: 'SIRENE',
+          sourceCompanyId: '319632790',
+          registerNumbers: { SIREN: '319632790' },
+          domainHolders: ['c-1'],
+          candidates: withCandidates(company('c-1', { registerNumbers: { SIREN: '552081317' } })),
+        }),
+      ),
+    ).toMatchObject({ kind: 'create', reason: 'company-number-differs' });
+  });
+
+  it('an LEI hit on a row with a different SIREN is a conflict', () => {
+    expect(
+      decideCompanyMatch(
+        input({
+          source: 'CORDIS',
+          sourceCompanyId: '999999999',
+          legalHits: new Map([['LEI:HWUPKR0MPOU8FGXBT394', 'c-1']]),
+          registerNumbers: { SIREN: '319632790' },
+          candidates: withCandidates(company('c-1', { registerNumbers: { SIREN: '552081317' } })),
+        }),
+      ),
+    ).toMatchObject({ kind: 'conflict', reason: 'company-number-differs', companyIds: ['c-1'] });
+  });
+
+  it('a different Brønnøysund number on the domain holder keeps them apart', () => {
+    expect(
+      decideCompanyMatch(
+        input({
+          source: 'BRREG',
+          sourceCompanyId: '923609016',
+          registerNumbers: { BRREG: '923609016' },
+          domainHolders: ['c-1'],
+          candidates: withCandidates(company('c-1', { registerNumbers: { BRREG: '810034882' } })),
+        }),
+      ),
+    ).toMatchObject({ kind: 'create', reason: 'company-number-differs' });
+  });
+
+  it('numbers in different register schemes never clash', () => {
+    // A UK company number and a SIREN are statements about different registers.
+    expect(
+      decideCompanyMatch(
+        input({
+          registerNumbers: { SIREN: '319632790' },
+          domainHolders: ['c-1'],
+          candidates: withCandidates(company('c-1', { registerNumbers: { COMPANIES_HOUSE: '01393773' } })),
+        }),
+      ),
+    ).toMatchObject({ kind: 'existing', companyId: 'c-1', method: 'domain' });
+  });
+
+  it('an equal register number agrees', () => {
+    expect(
+      decideCompanyMatch(
+        input({
+          registerNumbers: { SIREN: '319632790', BRREG: '923609016' },
+          domainHolders: ['c-1'],
+          candidates: withCandidates(company('c-1', { registerNumbers: { SIREN: '319632790' } })),
+        }),
+      ),
+    ).toMatchObject({ kind: 'existing', companyId: 'c-1', method: 'domain' });
   });
 
   it('nothing structural creates — a name is never evidence', () => {
@@ -182,8 +249,29 @@ describe('companyIdentityKey', () => {
     ['Acme Ltd', 'acme'],
     ['Acme Co', 'acme co'],
     ['Inc', 'inc'],
+    ['Equinor ASA', 'equinor'],
+    ['Equinor AS', 'equinor'],
+    ['Acme SAS', 'acme'],
+    ['Acme S.A.S.', 'acme'],
+    ['Acme SARL SAS', 'acme sarl'],
+    ['Acme SRL', 'acme'],
+    ['Acme ApS', 'acme'],
+    ['Acme AB', 'acme'],
+    ['Acme Oyj', 'acme'],
+    ['Acme B.V.', 'acme'],
+    ['Serenity Spa', 'serenity spa'],
+    ['Acme AG', 'acme ag'],
+    ['Acme NV', 'acme nv'],
+    ['Acme SE', 'acme se'],
+    ['Acme KG', 'acme kg'],
   ])('%s → %s', (name, key) => {
     expect(companyIdentityKey(name)).toBe(key);
+  });
+
+  it("keys a register's upper-case, accent-free name like the accented one", () => {
+    expect(companyIdentityKey('SOCIETE GENERALE')).toBe(companyIdentityKey('Société Générale'));
+    expect(companyIdentityKey('Equinor ASA')).toBe(companyIdentityKey('Equinor'));
+    expect(companyIdentityKey('Serenity Spa')).not.toBe(companyIdentityKey('Serenity'));
   });
 
   it('keeps "Indigo Ag Inc." and "Indigo" apart', () => {
