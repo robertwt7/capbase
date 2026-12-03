@@ -776,7 +776,9 @@ Each step is run or approved by a human, in order:
    `make wikidata-prod` (after the 06:00 UTC cron).
 6. **EU ingest**: `make ingest-eu-prod` — CORDIS → GLEIF → BRREG → SIRENE → GLEIF.
    Watch `docker stats capbase-jobs` stays under 1 GiB; SIRENE streams ~3.8 GB of
-   zips and is the long one.
+   zips. CORDIS is the slowest from the VPS: cordis.europa.eu serves it at ~10–25 KB/s
+   (a laptop gets ~500 KB/s), so its 126 MB of zips take 1.5–3.5 h, and dropped
+   connections resume (`CORDIS …: connection lost at …, resuming` in the log).
 7. **Derived data**: `make backfill-identifiers-prod`, `make merge-candidates-prod`,
    `make backfill-registry-only-prod`, `make backfill-citations-prod`.
 8. **Monthly refresh**, after one clean manual cycle:

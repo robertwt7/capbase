@@ -1465,7 +1465,11 @@ last one clobber `totalRaisedUsd`:
   (`registerNumberFromVat`); the VAT itself is never stored (VAT groups share one). `stage` from
   the `SME` flag. FP7's `project.csv` has under-escaped quotes: `util/csv.ts` reads a `"` that
   does not open a field as a literal (Python's lenient rule), without which one stray quote
-  turned the rest of the file into a single field and OOM'd the worker.
+  turned the rest of the file into a single field and OOM'd the worker. cordis.europa.eu
+  serves the prod VPS at ~10–25 KB/s and drops long downloads; `streamZipMember` resumes a
+  dropped or timed-out member with a range request from the last byte read (`If-Range` on the
+  first response's validator, so a republished archive is never spliced), for every range-read
+  source.
 - **GLEIF** — the LEI golden copy (~3.5M rows, ~490 MB zip, range-read, header-checked by name,
   only the needed columns materialised; `GLEIF_PUBLISH` pins one) as a **match-only crosswalk**:
   records carry `matchOnly` and never create. A row is kept when its LEI, or the register number
