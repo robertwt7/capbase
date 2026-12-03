@@ -2,7 +2,14 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { createCsvParser, type CsvRow } from '../../util/csv';
-import { fetchTail, parseCentralDirectory, streamZipMember, type ZipEntry } from '../../util/zip-range';
+import {
+  fetchTail,
+  logRetries,
+  parseCentralDirectory,
+  streamZipMember,
+  type ZipEntry,
+  type ZipRangeOptions,
+} from '../../util/zip-range';
 import { CORDIS_PROGRAMMES, ORGANIZATION_HEADERS, PROJECT_HEADERS } from './cordis.parser';
 
 /** The tail holding the central directory (nine members; a few KB would do). */
@@ -67,7 +74,11 @@ export class CordisClient {
     onOrganization: (row: CsvRow) => void,
   ): Promise<{ projects: number; organizations: number }> {
     const url = programmeUrl(programme);
-    const opts = { userAgent: this.userAgent, timeoutMs: STREAM_TIMEOUT_MS };
+    const opts: ZipRangeOptions = {
+      userAgent: this.userAgent,
+      timeoutMs: STREAM_TIMEOUT_MS,
+      onRetry: logRetries((m) => this.logger.warn(m), `CORDIS ${url.split('/').pop()}`),
+    };
     const tail = await fetchTail(url, TAIL_BYTES, opts);
     if (!tail) throw new Error(`CORDIS ${programme}: no archive at ${url} (or range requests refused)`);
     const entries = parseCentralDirectory(tail);
@@ -87,7 +98,7 @@ export class CordisClient {
     entry: ZipEntry,
     required: readonly string[],
     onRow: (row: CsvRow) => void,
-    opts: { userAgent: string; timeoutMs: number },
+    opts: ZipRangeOptions,
   ): Promise<number> {
     let rows = 0;
     // Recorded, not thrown: the parser runs inside the inflater's data events,

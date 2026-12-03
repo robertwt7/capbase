@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { createCsvParser, type CsvRow } from '../../util/csv';
-import { fetchTail, parseCentralDirectory, streamZipMember } from '../../util/zip-range';
+import { fetchTail, logRetries, parseCentralDirectory, streamZipMember } from '../../util/zip-range';
 import { GLEIF_COLUMNS } from './gleif.parser';
 
 const API = 'https://goldencopy.gleif.org/api/v2/golden-copies/publishes/lei2';
@@ -70,7 +70,11 @@ export class GleifClient {
       `GLEIF golden copy ${publish.publishDate}: ${publish.recordCount} LEIs, ${Math.round(publish.size / 1e6)} MB`,
     );
 
-    const opts = { userAgent: this.userAgent, timeoutMs: STREAM_TIMEOUT_MS };
+    const opts = {
+      userAgent: this.userAgent,
+      timeoutMs: STREAM_TIMEOUT_MS,
+      onRetry: logRetries((m) => this.logger.warn(m), 'GLEIF'),
+    };
     const tail = await fetchTail(publish.url, TAIL_BYTES, opts);
     if (!tail) throw new Error(`GLEIF: no archive at ${publish.url} (or range requests refused)`);
     const entry = parseCentralDirectory(tail).find((e) => e.name.toLowerCase().endsWith('.csv'));

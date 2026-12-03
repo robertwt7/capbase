@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { createCsvParser, type CsvRow } from '../../util/csv';
-import { fetchTail, parseCentralDirectory, streamZipMember } from '../../util/zip-range';
+import { fetchTail, logRetries, parseCentralDirectory, streamZipMember } from '../../util/zip-range';
 
 const BASE = 'https://download.companieshouse.gov.uk';
 
@@ -59,7 +59,11 @@ export class CompaniesHouseClient {
     const snapshots = this.pinned ? [this.pinned] : candidateSnapshots();
     for (const snapshot of snapshots) {
       const url = snapshotUrl(snapshot);
-      const opts = { userAgent: this.userAgent, timeoutMs: STREAM_TIMEOUT_MS };
+      const opts = {
+        userAgent: this.userAgent,
+        timeoutMs: STREAM_TIMEOUT_MS,
+        onRetry: logRetries((m) => this.logger.warn(m), 'Companies House'),
+      };
       const tail = await fetchTail(url, TAIL_BYTES, opts);
       if (!tail) {
         this.logger.warn(`No snapshot at ${url} (or range requests refused)`);

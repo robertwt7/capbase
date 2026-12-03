@@ -2,7 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { createCsvParser, type CsvRow } from '../../util/csv';
-import { fetchTail, parseCentralDirectory, streamZipMember } from '../../util/zip-range';
+import { fetchTail, logRetries, parseCentralDirectory, streamZipMember } from '../../util/zip-range';
 
 /** data.gouv.fr's stable resource URLs. Each answers 302 to a monthly
  *  `static.data.gouv.fr/…/<YYYYMMDD-HHMMSS>/…zip`: resolved on every run,
@@ -81,7 +81,11 @@ export class SireneClient {
   ): Promise<{ url: string; date: string; rows: number }> {
     const url = await this.resolve(stableUrl);
     const date = assertFresh(url).toISOString().slice(0, 10);
-    const opts = { userAgent: this.userAgent, timeoutMs: STREAM_TIMEOUT_MS };
+    const opts = {
+      userAgent: this.userAgent,
+      timeoutMs: STREAM_TIMEOUT_MS,
+      onRetry: logRetries((m) => this.logger.warn(m), 'SIRENE'),
+    };
     const tail = await fetchTail(url, TAIL_BYTES, opts);
     if (!tail) throw new Error(`SIRENE: no archive at ${url} (or range requests refused)`);
     const csvs = parseCentralDirectory(tail).filter((e) => e.name.toLowerCase().endsWith('.csv'));

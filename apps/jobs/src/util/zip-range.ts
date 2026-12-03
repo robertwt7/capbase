@@ -77,17 +77,51 @@ export interface ZipRangeOptions {
   encoding?: string;
   /** Called before each request, so a caller can apply its own rate limit. */
   throttle?: () => Promise<void>;
+  /** Per request: a member download that outlives it resumes in a new one. */
   timeoutMs?: number;
+  /** Retries after a request that failed having read nothing (a stall),
+   *  counted in a row: a request that read something resets the count, and the
+   *  download resumes from there however often it drops. */
+  maxRetries?: number;
+  /** Wait before a retry, multiplied by the stalls in a row. */
+  retryDelayMs?: number;
+  /** Told about every retry, so a caller can log a slow download. */
+  onRetry?: (info: ZipRetry) => void;
+}
+
+/** One resumed member download, as reported to `ZipRangeOptions.onRetry`. */
+export interface ZipRetry {
+  /** Requests in a row that failed having read nothing, this one included;
+   *  0 when this one read something before it failed. */
+  stalls: number;
+  /** Compressed bytes of the member already read. */
+  read: number;
+  /** The member's compressed size. */
+  size: number;
+  reason: string;
 }
 
 const DEFAULT_TIMEOUT_MS = 600_000; // these members are 60–95 MB compressed
+const DEFAULT_MAX_RETRIES = 5;
+const DEFAULT_RETRY_DELAY_MS = 5_000;
+/** Hard stop on requests per member, progress or not. */
+const MAX_REQUESTS = 500;
 
 /**
  * Stream one ZIP member, decoded to text, in chunks.
  *
- * Returns false — never partial data — when the server ignores `Range` (a 200
- * where a 206 was asked for means the body is the whole 700 MB archive, not the
- * member), when the member is Zip64-sized, or when it is not deflate/stored.
+ * A dropped or timed-out connection resumes with a range request from the
+ * last byte read, into the same inflater, so the caller sees one continuous
+ * stream. A resumed request carries `If-Range` with the first response's
+ * validator: an archive republished mid-download answers 200, and bytes of
+ * two different files are never spliced. With no validator to send, the
+ * download is not resumed.
+ *
+ * Returns false when the server ignores `Range` (a 200 where a 206 was asked
+ * for means the body is the whole 700 MB archive, not the member) — before
+ * any data is delivered — and, after partial data, when the download could
+ * not be completed. Also false, without a request, for a Zip64-sized member
+ * or one that is not deflate/stored.
  */
 export async function streamZipMember(
   url: string,
@@ -106,25 +140,8 @@ export async function streamZipMember(
   const HEADER_SLACK = 4096;
   const start = entry.offset;
   const end = entry.offset + HEADER_SLACK + entry.compressedSize - 1;
-
-  await opts.throttle?.();
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      headers: {
-        'User-Agent': opts.userAgent,
-        Accept: '*/*',
-        Range: `bytes=${start}-${end}`,
-      },
-      signal: AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
-    });
-  } catch {
-    return false;
-  }
-
-  // 206 is the only acceptable answer: a 200 means the range was ignored and
-  // the body is the entire archive, which must never be read as data.
-  if (res.status !== 206 || !res.body) return false;
+  const maxRetries = opts.maxRetries ?? DEFAULT_MAX_RETRIES;
+  const retryDelayMs = opts.retryDelayMs ?? DEFAULT_RETRY_DELAY_MS;
 
   const decoder = new TextDecoder(opts.encoding ?? 'utf-8');
   const inflate = entry.method === 8 ? createInflateRaw() : null;
@@ -180,30 +197,89 @@ export async function streamZipMember(
     }
   };
 
-  for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
-    if (failed) break;
+  /** Raw bytes of the range, local header included. Kept across requests, so
+   *  a header split by a dropped connection is completed by the next one. */
+  const take = async (chunk: Uint8Array): Promise<void> => {
+    if (skip >= 0) {
+      await push(chunk);
+      return;
+    }
+    // Accumulate until the local header's name/extra lengths are readable.
+    const merged = concat(pending ?? new Uint8Array(0), chunk);
+    if (merged.length < LOCAL_FIXED_LEN) {
+      pending = merged;
+      return;
+    }
+    const view = new DataView(merged.buffer, merged.byteOffset, merged.byteLength);
+    const headerLen = LOCAL_FIXED_LEN + view.getUint16(26, true) + view.getUint16(28, true);
+    if (merged.length < headerLen) {
+      pending = merged;
+      return;
+    }
+    skip = headerLen;
+    pending = null;
+    await push(merged.subarray(skip));
+  };
 
-    if (skip < 0) {
-      // Accumulate until the local header's name/extra lengths are readable.
-      const merged = concat(pending ?? new Uint8Array(0), chunk);
-      if (merged.length < LOCAL_FIXED_LEN) {
-        pending = merged;
-        continue;
-      }
-      const view = new DataView(merged.buffer, merged.byteOffset, merged.byteLength);
-      skip = LOCAL_FIXED_LEN + view.getUint16(26, true) + view.getUint16(28, true);
-      if (merged.length < skip) {
-        pending = merged;
-        skip = -1;
-        continue;
-      }
-      pending = null;
-      await push(merged.subarray(skip));
+  let read = 0; // bytes of the range consumed, from `start`
+  let validator: string | null = null;
+  let stalls = 0;
+  let requests = 0;
+  let complete = false;
+
+  while (!complete && !failed && requests < MAX_REQUESTS) {
+    const resuming = requests > 0;
+    // Without a validator, only a download that has read nothing may retry:
+    // there is nothing yet to splice onto.
+    if (resuming && (stalls > maxRetries || (read > 0 && !validator))) break;
+    if (resuming) await sleep(retryDelayMs * Math.max(1, stalls));
+    requests++;
+    const readBefore = read;
+    const from = start + read;
+
+    await opts.throttle?.();
+    let res: Response;
+    try {
+      res = await fetch(url, {
+        headers: {
+          'User-Agent': opts.userAgent,
+          Accept: '*/*',
+          Range: `bytes=${from}-${end}`,
+          ...(resuming && validator ? { 'If-Range': validator } : {}),
+        },
+        signal: AbortSignal.timeout(opts.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+      });
+    } catch (err) {
+      stalls++;
+      opts.onRetry?.({ stalls, read: written, size: entry.compressedSize, reason: reasonOf(err) });
       continue;
     }
 
-    await push(chunk);
-    if (written >= entry.compressedSize) break;
+    // 206 is the only acceptable answer: a 200 means the range was ignored and
+    // the body is the entire archive — or, to an If-Range, that the archive
+    // changed since the first request. Neither may be read as data.
+    if (res.status !== 206 || !res.body) break;
+    if (resuming && contentRangeStart(res) !== from) break;
+    if (!resuming) validator = validatorOf(res);
+
+    let reason = 'connection closed early';
+    try {
+      for await (const chunk of res.body as unknown as AsyncIterable<Uint8Array>) {
+        if (failed) break;
+        read += chunk.length;
+        await take(chunk);
+        if (written >= entry.compressedSize) break;
+      }
+    } catch (err) {
+      reason = reasonOf(err);
+    }
+    if (failed) break;
+    if (written >= entry.compressedSize) {
+      complete = true;
+      break;
+    }
+    stalls = read > readBefore ? 0 : stalls + 1;
+    opts.onRetry?.({ stalls, read: written, size: entry.compressedSize, reason });
   }
 
   if (inflate) {
@@ -211,7 +287,42 @@ export async function streamZipMember(
     await finished;
   }
   onChunk(decoder.decode());
-  return !failed && written > 0;
+  return complete && !failed && written > 0;
+}
+
+/** A strong validator for `If-Range`: a weak ETag may not be sent there. */
+function validatorOf(res: Response): string | null {
+  const etag = res.headers.get('etag');
+  if (etag && !etag.startsWith('W/')) return etag;
+  return res.headers.get('last-modified');
+}
+
+/** An `onRetry` that logs each resumed download, e.g. "CORDIS fp7.zip
+ *  organization.csv: connection lost at 12.3 of 31.0 MB (terminated), resuming". */
+export function logRetries(log: (message: string) => void, label: string): (retry: ZipRetry) => void {
+  const mb = (bytes: number): string => (bytes / 1_048_576).toFixed(1);
+  return ({ stalls, read, size, reason }) => {
+    const tries = stalls > 0 ? `, ${stalls} stalled ${stalls === 1 ? 'try' : 'tries'} in a row` : '';
+    log(`${label}: connection lost at ${mb(read)} of ${mb(size)} MB (${reason}${tries}), resuming`);
+  };
+}
+
+/** The first byte of a 206 response, or null when the header is unreadable. */
+function contentRangeStart(res: Response): number | null {
+  const match = /^bytes (\d+)-/.exec(res.headers.get('content-range') ?? '');
+  return match ? Number(match[1]) : null;
+}
+
+function reasonOf(err: unknown): string {
+  if (err instanceof Error) {
+    const cause = (err as { cause?: unknown }).cause;
+    return cause instanceof Error ? `${err.message} (${cause.message})` : err.message;
+  }
+  return String(err);
+}
+
+function sleep(ms: number): Promise<void> {
+  return ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve();
 }
 
 function concat(a: Uint8Array, b: Uint8Array): Uint8Array {

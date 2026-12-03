@@ -2,7 +2,13 @@ import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 
 import { createCsvParser, type CsvRow } from '../../util/csv';
-import { fetchTail, parseCentralDirectory, streamZipMember, type ZipEntry } from '../../util/zip-range';
+import {
+  fetchTail,
+  logRetries,
+  parseCentralDirectory,
+  streamZipMember,
+  type ZipEntry,
+} from '../../util/zip-range';
 
 /** The SEC FOIA page that links the Form ADV Part 1 data archives. Unlike the
  *  monthly roster, these are re-cut occasionally and the filenames encode the
@@ -114,6 +120,7 @@ export class AdvArchiveClient {
       userAgent: this.userAgent,
       encoding: ENCODING,
       throttle: () => this.throttle(),
+      onRetry: logRetries((m) => this.logger.warn(m), 'Form ADV archive'),
     };
   }
 
