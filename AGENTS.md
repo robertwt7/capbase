@@ -1568,11 +1568,17 @@ last one clobber `totalRaisedUsd`:
   RSS; before these changes it OOM'd. Re-measure before adding another bulk source. A
   non-streaming source that sets no `usesKnownIdentifiers` is fetched **before** the indexes
   load, so its parse garbage never shares the heap with them; one that sets it (the registers,
-  GLEIF) gets `knownIdentifiers` built from the loaded index.
+  GLEIF) gets `knownIdentifiers` built from the loaded index. A non-streaming source then
+  loads **all four** indexes; a stream loads only what a batch writes against (company +
+  investor for plain records). That difference is why CORDIS streams: on prod (Dec 2026) its
+  ~70 MB aggregate plus the four indexes passed the ~520 MB heap of the 1 GB container. It
+  aggregates every programme first (a PIC's grants span all three), then
+  `CordisAggregator.batches(500)` drains it into record batches.
 
 The `@nestjs/schedule` cron (`CRON_SCHEDULE`) runs `INGEST_SOURCES` (default
 SEC Form D only). A second, **monthly** job (`MONTHLY_CRON_SCHEDULE`, default `0 3 10 * *`)
-runs `MONTHLY_INGEST_SOURCES` and then the citation pass in-process
+runs `MONTHLY_INGEST_SOURCES`, **one `IngestService.run` per source** (`runEach`, so no
+source's indexes stay on the heap under the next; it stops at the first failure), and then the citation pass in-process
 (`ingest/citation-backfill.ts`, shared with the `backfill-citations` CLI); it is **not
 registered at all while `MONTHLY_INGEST_SOURCES` is empty**, pings its own
 `MONTHLY_INGEST_HEARTBEAT_URL`, and shares the daily job's `running` flag and lock. Every

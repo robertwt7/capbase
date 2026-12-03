@@ -129,9 +129,10 @@ export class IngestScheduler implements OnApplicationBootstrap {
     try {
       const sources = sourceList(this.config.get<string>('MONTHLY_INGEST_SOURCES'));
       // Sources run in IngestModule registration order (INNOVATE_UK before
-      // COMPANIES_HOUSE), whatever order the env lists them in.
+      // COMPANIES_HOUSE), whatever order the env lists them in, each in a run
+      // of its own so no source's indexes stay on the heap under the next.
       const run = await this.lock.runExclusive('monthly snapshot ingest', async () => {
-        const result = await this.ingest.run({ days: 1, limit: 10_000_000, sources });
+        const result = await this.ingest.runEach({ days: 1, limit: 10_000_000, sources });
         await runCitationBackfill(this.prisma);
         return result;
       });

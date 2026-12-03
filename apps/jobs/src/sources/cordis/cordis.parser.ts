@@ -258,22 +258,48 @@ export class CordisAggregator {
     });
   }
 
-  /** One record per PIC, most grants first (stable for `limit`). Drains the
-   *  aggregator: the firm and project maps are released as the records are
-   *  built, so the heap never holds both. */
+  /** One record per PIC, most grants first (stable for `limit`). */
   records(): NormalizedRecord[] {
+    return [...this.batches(Number.POSITIVE_INFINITY)].flat();
+  }
+
+  /**
+   * The records of `records()`, in the same order, `size` at a time. Drains
+   * the aggregator as it goes — a firm is released as its record is built and
+   * the project map at once — so the heap never holds the aggregate and every
+   * record together, and a consumer that writes each batch before asking for
+   * the next holds one batch of records at most.
+   */
+  *batches(size: number): Generator<NormalizedRecord[]> {
     this.projects = new Map();
-    const out: NormalizedRecord[] = [];
-    for (const [pic, firm] of this.firms) {
-      out.push(toRecord(firm));
+    const order = [...this.firms.values()]
+      .map((firm) => ({ pic: firm.pic, grants: firm.rounds.size }))
+      .sort((a, b) => b.grants - a.grants || a.pic.localeCompare(b.pic));
+    let batch: NormalizedRecord[] = [];
+    for (const { pic } of order) {
+      const firm = this.firms.get(pic)!;
       this.firms.delete(pic);
+      batch.push(toRecord(firm));
+      if (batch.length >= size) {
+        yield batch;
+        batch = [];
+      }
     }
-    return out
-      .sort(
-        (a, b) =>
-          (b.rounds?.length ?? 0) - (a.rounds?.length ?? 0) ||
-          a.companyExternalId.localeCompare(b.companyExternalId),
-      );
+    if (batch.length) yield batch;
+  }
+
+  /** Grants held (after summing repeats), for the run log. */
+  get grantCount(): number {
+    let n = 0;
+    for (const firm of this.firms.values()) n += firm.rounds.size;
+    return n;
+  }
+
+  /** Firms with a VAT-derived register number, for the run log. */
+  get registerCount(): number {
+    let n = 0;
+    for (const firm of this.firms.values()) if (firm.register) n++;
+    return n;
   }
 
   get size(): number {

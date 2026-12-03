@@ -180,9 +180,12 @@ The EU sources, measured on the full local dataset (Dec 2026) under
 | BRREG | 1.18M units | 17.8k | 9m56s | 766 MB |
 | SIRENE | 30.4M units + 44.7M establishments | 41.4k (39.3k slice, 2.1k held) | 17m12s | 873 MB |
 
-A non-streaming source that needs no crosswalk (CORDIS) fetches *before* the match
-indexes load, so its parse never shares the heap with them; the registers stream
-500 records at a time.
+A non-streaming source that needs no crosswalk (SBIR) fetches *before* the match
+indexes load, so its parse never shares the heap with them, but then loads all four
+indexes. The registers and CORDIS stream 500 records at a time against the company
+and investor indexes only. CORDIS aggregates all three programmes first: the numbers
+above are from before it streamed, and on prod (Dec 2026, ~390k companies) that
+materialising run ran out of heap once the indexes loaded.
 
 ## Full rebuild, local
 

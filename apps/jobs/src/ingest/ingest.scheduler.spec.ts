@@ -10,7 +10,7 @@ jest.mock('./citation-backfill', () => ({ runCitationBackfill }));
 // Imported after the mock so the scheduler picks up the fake Sentry.
 import type { IngestLock, LockedRun } from './ingest-lock';
 import { IngestScheduler } from './ingest.scheduler';
-import type { IngestService } from './ingest.service';
+import type { IngestService, RunOptions } from './ingest.service';
 import type { PrismaService } from '../prisma/prisma.service';
 
 const HEARTBEAT = 'https://hc-ping.example/abc';
@@ -21,7 +21,10 @@ function makeScheduler(opts: {
   locked?: boolean;
   env?: Record<string, string>;
 }) {
-  const ingest = { run: jest.fn(opts.run ?? (async () => ({ processed: 1 }))) };
+  const ingest = {
+    run: jest.fn(opts.run ?? (async () => ({ processed: 1 }))),
+    runEach: jest.fn<(o: RunOptions) => Promise<unknown>>(opts.run ?? (async () => ({ processed: 1 }))),
+  };
   const lock = {
     runExclusive: jest.fn(
       async (_holder: string, fn: () => Promise<unknown>): Promise<LockedRun<unknown>> =>
@@ -146,9 +149,11 @@ describe('IngestScheduler monthly snapshots', () => {
     });
     await scheduler.runMonthly();
 
-    expect(ingest.run).toHaveBeenCalledWith(
+    // One run per source (runEach), so no source's indexes outlive it.
+    expect(ingest.runEach).toHaveBeenCalledWith(
       expect.objectContaining({ sources: ['INNOVATE_UK', 'COMPANIES_HOUSE'] }),
     );
+    expect(ingest.run).not.toHaveBeenCalled();
     expect(runCitationBackfill).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
       'https://hc-ping.example/monthly',
@@ -162,7 +167,7 @@ describe('IngestScheduler monthly snapshots', () => {
       env: { MONTHLY_INGEST_SOURCES: 'INNOVATE_UK' },
     });
     await scheduler.runMonthly();
-    expect(ingest.run).not.toHaveBeenCalled();
+    expect(ingest.runEach).not.toHaveBeenCalled();
     expect(runCitationBackfill).not.toHaveBeenCalled();
     expect(fetchMock).not.toHaveBeenCalled();
   });

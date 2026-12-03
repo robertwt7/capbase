@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 
 import type { CsvRow } from '../../util/csv';
+import type { NormalizedRecord } from '../ingestion-source';
 import { CordisAggregator, participationAmount, roundName, type UsdRates } from './cordis.parser';
 
 /** 1.10 USD per EUR from 1999 on; nothing before. */
@@ -219,5 +220,46 @@ describe('CordisAggregator', () => {
       [org({ organisationID: '111111111' }), org({ projectID: '2', organisationID: '222222222' }), org({ organisationID: '222222222' })],
     );
     expect(a.records().map((r) => r.companyExternalId)).toEqual(['222222222', '111111111']);
+  });
+
+  it('hands out the same records in batches, draining as it goes', () => {
+    const projects = [project(), project({ id: '2' }), project({ id: '3' })];
+    const orgs = [
+      org({ organisationID: '111111111' }),
+      org({ projectID: '2', organisationID: '222222222' }),
+      org({ organisationID: '222222222' }),
+      org({ projectID: '3', organisationID: '333333333' }),
+      org({ projectID: '2', organisationID: '333333333' }),
+      org({ organisationID: '333333333' }),
+      org({ projectID: '3', organisationID: '444444444' }),
+    ];
+    const whole = aggregate(projects, orgs).records();
+
+    const a = aggregate(projects, orgs);
+    expect([a.size, a.grantCount]).toEqual([4, 7]);
+    const sizes: number[] = [];
+    const left: number[] = [];
+    const batched: NormalizedRecord[] = [];
+    for (const batch of a.batches(3)) {
+      sizes.push(batch.length);
+      left.push(a.size);
+      batched.push(...batch);
+    }
+
+    expect(sizes).toEqual([3, 1]);
+    expect(left).toEqual([1, 0]);
+    expect(batched).toEqual(whole);
+    expect(batched.map((r) => r.companyExternalId)).toEqual(['333333333', '222222222', '111111111', '444444444']);
+  });
+
+  it('counts the firms a VAT gave a register number', () => {
+    const a = aggregate(
+      [project()],
+      [
+        org({ organisationID: '111111111', country: 'FR', vatNumber: 'FR32319632790' }),
+        org({ organisationID: '222222222' }),
+      ],
+    );
+    expect(a.registerCount).toBe(1);
   });
 });

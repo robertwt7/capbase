@@ -414,6 +414,31 @@ export class IngestService {
     this.recordRevisions = (config.get<string>('INGEST_RECORD_REVISIONS') ?? 'true') !== 'false';
   }
 
+  /**
+   * `run` once per source, in registration order, stopping at the first that
+   * throws. Each run loads its own indexes and drops them when it ends, so a
+   * source that materialises all four (Innovate UK) never leaves them on the
+   * heap under the next one's download (CORDIS aggregates ~70 MB before it
+   * writes). Every run ends with its own directory-count and registry-only
+   * refresh. The monthly job uses this; `run` with several sources still
+   * shares one set of indexes.
+   */
+  async runEach(opts: RunOptions): Promise<IngestResult> {
+    const names = this.sources
+      .filter((s) => (opts.sources?.length ? opts.sources.includes(s.name) : !s.explicitOnly))
+      .map((s) => s.name);
+    const total: IngestResult = { processed: 0, upserted: 0, investors: 0, funds: 0 };
+    if (names.length === 0) return this.run(opts);
+    for (const name of names) {
+      const r = await this.run({ ...opts, sources: [name] });
+      total.processed += r.processed;
+      total.upserted += r.upserted;
+      total.investors += r.investors;
+      total.funds += r.funds;
+    }
+    return total;
+  }
+
   /** Run the configured sources and upsert their records. Idempotent: rows are
    *  keyed by (externalSource, externalId), so re-runs update in place. Records
    *  whose company matches an existing row by domain/name enrich it instead of
@@ -451,7 +476,7 @@ export class IngestService {
       // so a number an earlier source in this run wrote (Wikidata P2622, an
       // Innovate UK grantee, a CORDIS VAT) is known to the register or
       // crosswalk source that follows it. Any other source fetches BEFORE the
-      // indexes load: a materialising fetch (CORDIS, SBIR) then never shares the
+      // indexes load: a materialising fetch (SBIR) then never shares the
       // heap with its own parse garbage and the ~450 MB of indexes at once.
       const records = source.usesKnownIdentifiers
         ? await source.fetch({ ...opts, knownIdentifiers: knownIdentifiers(await lazy.company()) })

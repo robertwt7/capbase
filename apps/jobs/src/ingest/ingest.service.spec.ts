@@ -660,6 +660,46 @@ describe('IngestService.run', () => {
     expect(prisma.company.create).not.toHaveBeenCalled();
   });
 
+  describe('runEach', () => {
+    const named = (name: string, fetch: () => Promise<NormalizedRecord[]>): IngestionSource => ({
+      name,
+      fetch,
+    });
+
+    it('runs each source alone, in registration order, and sums the results', async () => {
+      const prisma = mockPrisma();
+      const service = new IngestService(
+        prisma as unknown as PrismaService,
+        [named('FIRST', async () => [record()]), named('SECOND', async () => [])],
+        config(),
+      );
+      const run = jest.spyOn(service, 'run');
+
+      const result = await service.runEach({ ...RUN, sources: ['SECOND', 'FIRST'] });
+
+      expect(run.mock.calls.map(([o]) => o.sources)).toEqual([['FIRST'], ['SECOND']]);
+      expect(result).toEqual({ processed: 1, upserted: 1, investors: 0, funds: 0 });
+    });
+
+    it('stops at the first source that throws', async () => {
+      const prisma = mockPrisma();
+      const later = jest.fn(async () => [] as NormalizedRecord[]);
+      const service = new IngestService(
+        prisma as unknown as PrismaService,
+        [
+          named('FIRST', async () => {
+            throw new Error('archive moved');
+          }),
+          named('SECOND', later),
+        ],
+        config(),
+      );
+
+      await expect(service.runEach({ ...RUN, sources: ['FIRST', 'SECOND'] })).rejects.toThrow('archive moved');
+      expect(later).not.toHaveBeenCalled();
+    });
+  });
+
   /** The full directory-count statements (a prebuilt Prisma.Sql, unscoped). */
   const countRefreshes = (prisma: ReturnType<typeof mockPrisma>) =>
     prisma.$executeRaw.mock.calls
