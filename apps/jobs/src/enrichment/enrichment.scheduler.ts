@@ -1,5 +1,4 @@
 import { Injectable, Logger } from '@nestjs/common';
-import type { OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import * as Sentry from '@sentry/nestjs';
@@ -9,8 +8,10 @@ import { IngestLock } from '../ingest/ingest-lock';
 import { readEnrichmentConfig } from './enrichment-config';
 import { WebsiteEnrichmentService } from './website-enrichment.service';
 
+/** Schedules nothing until `start()`, which only the worker (`main.ts`) calls:
+ *  the one-off CLIs boot the same AppModule (see IngestScheduler). */
 @Injectable()
-export class EnrichmentScheduler implements OnApplicationBootstrap {
+export class EnrichmentScheduler {
   private readonly logger = new Logger(EnrichmentScheduler.name);
   private running = false;
   constructor(
@@ -20,7 +21,7 @@ export class EnrichmentScheduler implements OnApplicationBootstrap {
     private readonly registry: SchedulerRegistry,
   ) {}
 
-  onApplicationBootstrap(): void {
+  start(): void {
     const config = readEnrichmentConfig(this.config);
     if (!config.enabled) {
       this.logger.log('Website technology enrichment disabled');

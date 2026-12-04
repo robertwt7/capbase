@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { SchedulerRegistry } from '@nestjs/schedule';
 import * as Sentry from '@sentry/nestjs';
@@ -39,9 +39,15 @@ function sourceList(raw: string | undefined): string[] {
  * code changes nothing by itself. Both jobs share one `running` flag and the
  * IngestLock, so they never overlap in-process or with a manual backfill. The
  * monthly job pings its own MONTHLY_INGEST_HEARTBEAT_URL.
+ *
+ * Nothing is scheduled until `start()`, which only the worker (`main.ts`) calls.
+ * The one-off CLIs boot the same AppModule; when this hung off Nest's bootstrap
+ * hook, a backfill still running at 06:00 fired its own Form D ingest, took the
+ * lock from the worker's, and its indexes ran the backfill out of heap (prod,
+ * Dec 2026).
  */
 @Injectable()
-export class IngestScheduler implements OnApplicationBootstrap {
+export class IngestScheduler {
   private readonly logger = new Logger(IngestScheduler.name);
   private running = false;
 
@@ -53,7 +59,8 @@ export class IngestScheduler implements OnApplicationBootstrap {
     private readonly prisma: PrismaService,
   ) {}
 
-  onApplicationBootstrap(): void {
+  /** Register the cron jobs. The worker's entry point calls this; nothing else should. */
+  start(): void {
     const schedule = this.config.get<string>('CRON_SCHEDULE') ?? '0 6 * * *';
     const job = new CronJob(schedule, () => void this.runOnce());
     this.registry.addCronJob('sec-form-d', job);

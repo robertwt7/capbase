@@ -117,7 +117,7 @@ describe('IngestScheduler monthly snapshots', () => {
 
   function boot(env: Record<string, string>) {
     const made = makeScheduler({ env });
-    made.scheduler.onApplicationBootstrap();
+    made.scheduler.start();
     stops = [...made.jobs.values()].map((j) => () => j.stop());
     return made;
   }
@@ -136,7 +136,7 @@ describe('IngestScheduler monthly snapshots', () => {
     const made = makeScheduler({
       env: { MONTHLY_INGEST_SOURCES: 'INNOVATE_UK', MONTHLY_CRON_SCHEDULE: 'not a cron' },
     });
-    expect(() => made.scheduler.onApplicationBootstrap()).toThrow(/MONTHLY_CRON_SCHEDULE/);
+    expect(() => made.scheduler.start()).toThrow(/MONTHLY_CRON_SCHEDULE/);
     stops = [...made.jobs.values()].map((j) => () => j.stop());
   });
 

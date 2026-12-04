@@ -46,7 +46,7 @@ describe('opt-in website enrichment scheduler', () => {
   });
   it('registers nothing and performs no work or requests while disabled', async () => {
     const made = makeScheduler({ env: { TECH_ENRICHMENT_ENABLED: 'false' } });
-    made.scheduler.onApplicationBootstrap();
+    made.scheduler.start();
     await made.scheduler.runOnce();
     expect(made.registry.addCronJob).not.toHaveBeenCalled();
     expect(made.service.run).not.toHaveBeenCalled();
@@ -55,13 +55,13 @@ describe('opt-in website enrichment scheduler', () => {
   });
   it('registers the bounded schedule explicitly in UTC', () => {
     const made = makeScheduler();
-    made.scheduler.onApplicationBootstrap();
+    made.scheduler.start();
     expect(made.registry.addCronJob).toHaveBeenCalledWith('website-technology', jobs[0]);
     expect(jobs[0]?.cronTime.timeZone).toBe('UTC');
   });
   it('fails boot on invalid enabled configuration', () => {
     const made = makeScheduler({ env: { TECH_ENRICHMENT_LIMIT: '1000000' } });
-    expect(() => made.scheduler.onApplicationBootstrap()).toThrow('TECH_ENRICHMENT_LIMIT');
+    expect(() => made.scheduler.start()).toThrow('TECH_ENRICHMENT_LIMIT');
     expect(made.registry.addCronJob).not.toHaveBeenCalled();
   });
   it('does no work for an empty cohort', async () => {

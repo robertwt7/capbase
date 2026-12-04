@@ -1587,7 +1587,11 @@ registration order, not the env's order**: `… WIKIDATA … SBIR, INNOVATE_UK, 
 COMPANIES_HOUSE, BRREG, SIRENE, PARTNER, SEC_S1`. The grant sources run before the registers so
 the sweeps know every number to keep; GLEIF sits between, seeing CORDIS's numbers and attaching
 LEI-stated ones the registers then see. A register's own new rows reach GLEIF on its next run
-(so a first load runs GLEIF twice: `make ingest-eu`). Cron and `backfill.ts`
+(so a first load runs GLEIF twice: `make ingest-eu`). **Only the worker schedules**: every
+one-off CLI boots the same `AppModule`, so `IngestScheduler`/`EnrichmentScheduler` register their
+cron jobs in `start()`, which only `main.ts` calls — never in a Nest lifecycle hook (a
+`backfill-citations` still running at 06:00 fired its own Form D ingest and ran out of heap;
+`worker-schedulers.spec.ts` pins it). Cron and `backfill.ts`
 share a Postgres advisory lock (`ingest/ingest-lock.ts`, a dedicated `pg` client because
 advisory locks are per-session): a cron tick skips while a backfill runs, and a backfill
 exits 75 while the cron runs. Failed ingests are reported to GlitchTip; a cron run that
