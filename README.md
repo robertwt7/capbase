@@ -77,7 +77,7 @@ Then open <http://localhost:3001>. Admin portal: <http://localhost:3001/admin>
 Run a one-off ingestion of recent SEC Form D filings into your dev DB:
 
 ```bash
-make ingest             # backfill up to INGEST_LIMIT (default 50) filings
+make ingest             # backfill DAYS (default 90) of filings, up to LIMIT (default 100000)
 make ingest LIMIT=10    # smaller batch
 ```
 
