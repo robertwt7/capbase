@@ -45,6 +45,8 @@ const panel = 'grid gap-px overflow-hidden rounded-[10px] border border-line bg-
 const cell = 'bg-surface';
 
 const DESCRIPTION_MAX = 160;
+/** Room left for facts after a long blurb. */
+const PROSE_MAX = 90;
 
 export async function generateMetadata({
   params,
@@ -69,25 +71,47 @@ export async function generateMetadata({
   const shown = (field: string) => !isMasked(company, field);
   const prose =
     (shown('oneLiner') && company.oneLiner) || (shown('description') && company.description) || '';
+  // Section counts are public (they count every approved row), but a section
+  // switched off for every visitor states nothing, as on the page.
+  const count = (key: GatedSection, n: number) => (isDisabled(sectionView(result, key)) ? 0 : n);
+  const rounds = count('companyRounds', result.access.totals.rounds);
+  const investors = count('companyInvestors', result.access.totals.investors);
+  const { latestRound } = result;
   const facts = [
-    prose.replace(/\.$/, ''),
-    shown('founded') && foundedYear(company.founded) && `Founded ${company.founded}`,
-    shown('hq') && company.hq,
+    clip(prose.replace(/\.$/, ''), PROSE_MAX),
     shown('totalRaisedUsd') && company.totalRaisedUsd > 0
       ? `${formatUsd(company.totalRaisedUsd)} raised`
       : null,
+    latestRound && `Latest round: ${latestRound.stage} (${latestRound.date.slice(0, 4)})`,
+    shown('founded') && foundedYear(company.founded) && `Founded ${company.founded}`,
+    shown('hq') && company.hq,
   ]
     .filter(Boolean)
     .join(' · ');
-  const description =
-    facts.length > DESCRIPTION_MAX ? `${facts.slice(0, DESCRIPTION_MAX - 1).trimEnd()}…` : facts;
+  const description = clip(facts, DESCRIPTION_MAX);
 
+  // "Acme funding: 4 rounds, 12 investors" says what the page holds, which the
+  // old generic title didn't; with neither count it falls back to the old one.
+  const counts = [plural(rounds, 'round'), plural(investors, 'investor')].filter(Boolean).join(', ');
   return {
-    title: `${company.name} — Funding, Investors & Profile`,
+    title: counts ? `${company.name} funding: ${counts}` : `${company.name} — Funding, Investors & Profile`,
     description,
     ...canonical(`/companies/${slug}`),
     ...(!result.indexable && { robots: { index: false, follow: true } }),
   };
+}
+
+/** `n thing(s)`, or null for none. */
+function plural(n: number, noun: string): string | null {
+  return n > 0 ? `${formatCount(n)} ${noun}${n === 1 ? '' : 's'}` : null;
+}
+
+/** Cut text to `max` characters at a word boundary, with an ellipsis. */
+function clip(text: string, max: number): string {
+  if (text.length <= max) return text;
+  const cut = text.slice(0, max - 1);
+  const space = cut.lastIndexOf(' ');
+  return `${(space > max / 2 ? cut.slice(0, space) : cut).trimEnd()}…`;
 }
 
 export default async function CompanyProfile({ params }: { params: Promise<{ slug: string }> }) {
