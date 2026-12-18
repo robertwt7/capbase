@@ -422,6 +422,22 @@ describe('CompaniesService.getCompanyDetail (contribution gating)', () => {
       expect((await service.getCompanyDetail('helia', user)).indexable).toBe(indexable);
     });
 
+    it.each([
+      ['no funding on record', { totalRaisedUsd: 0n, rounds: [], investors: [] }, false],
+      ['only a total raised', { totalRaisedUsd: 1000n, rounds: [], investors: [] }, true],
+      ['only a round', { totalRaisedUsd: 0n, investors: [] }, true],
+      ['only an investor', { totalRaisedUsd: 0n, rounds: [], investors: [{ id: 'h1' }] }, true],
+    ])('a profile with %s is indexable: %s', async (_label, funding, indexable) => {
+      build(dbCompany(funding));
+      expect((await service.getCompanyDetail('helia')).indexable).toBe(indexable);
+      expect((await service.getCompanyDetail('helia', user)).indexable).toBe(indexable);
+    });
+
+    it('keeps a partner stub with prose but no funding out of the index', async () => {
+      build(dbCompany({ partnerOnly: true, totalRaisedUsd: 0n, rounds: [], investors: [] }));
+      expect((await service.getCompanyDetail('helia')).indexable).toBe(false);
+    });
+
     it('never gives a signed-in viewer the stub', async () => {
       build({ ...partnerCompany(), partnerOnly: true });
       const res = await service.getCompanyDetail('helia', user);
@@ -469,8 +485,22 @@ describe('CompaniesService.listSlugs (sitemap feed)', () => {
 
     expect(findMany).toHaveBeenCalledWith({
       // Partner-only companies with public prose are indexable too; thin
-      // register-only profiles are not.
-      where: { moderationStatus: 'APPROVED', mergedIntoId: null, registryOnly: false, OR: [{ partnerOnly: false }, { oneLiner: { not: '' } }, { description: { not: '' } }] },
+      // register-only profiles and profiles with no funding on record are not.
+      where: {
+        moderationStatus: 'APPROVED',
+        mergedIntoId: null,
+        registryOnly: false,
+        AND: [
+          { OR: [{ partnerOnly: false }, { oneLiner: { not: '' } }, { description: { not: '' } }] },
+          {
+            OR: [
+              { totalRaisedUsd: { gt: 0 } },
+              { rounds: { some: { moderationStatus: 'APPROVED' } } },
+              { investors: { some: { moderationStatus: 'APPROVED' } } },
+            ],
+          },
+        ],
+      },
       select: { slug: true, updatedAt: true },
       orderBy: { slug: 'asc' },
       skip: 0,

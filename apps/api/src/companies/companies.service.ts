@@ -253,14 +253,35 @@ const shuffled = <T>(items: readonly T[], random = Math.random): T[] => {
 const hasProse = (row: { oneLiner: string; description: string }): boolean =>
   row.oneLiner !== '' || row.description !== '';
 
+/** Some funding on record: an approved round or investor holding (partner rows
+ *  included — counts are public), or a total raised. A profile with none is a
+ *  name and a blurb to a search engine; hundreds of thousands of those read as
+ *  a thin, auto-generated site, so they stay live but `noindex, follow`. */
+const HAS_FUNDING = {
+  OR: [
+    { totalRaisedUsd: { gt: 0 } },
+    { rounds: { some: { moderationStatus: 'APPROVED' } } },
+    { investors: { some: { moderationStatus: 'APPROVED' } } },
+  ],
+} satisfies Prisma.CompanyWhereInput;
+
+/** `HAS_FUNDING` over a loaded row and its section totals (every approved row,
+ *  whatever the viewer), so `indexable` never depends on the policy. */
+const hasFunding = (row: { totalRaisedUsd: bigint }, totals: { rounds: number; investors: number }): boolean =>
+  row.totalRaisedUsd > 0n || totals.rounds > 0 || totals.investors > 0;
+
 /** Every public-record company, plus partner-only companies with public prose —
  *  minus thin register-only profiles (`registryOnly`: a Companies House /
- *  SIRENE / Brønnøysund row holding nothing else). The detail response's
- *  `indexable` applies the same rule. */
+ *  SIRENE / Brønnøysund row holding nothing else) and any profile with no
+ *  funding on record (`HAS_FUNDING`). The detail response's `indexable`
+ *  applies the same rule. */
 const SITEMAP_COMPANY = {
   ...PUBLIC_COMPANY,
   registryOnly: false,
-  OR: [{ partnerOnly: false }, { oneLiner: { not: '' } }, { description: { not: '' } }],
+  AND: [
+    { OR: [{ partnerOnly: false }, { oneLiner: { not: '' } }, { description: { not: '' } }] },
+    HAS_FUNDING,
+  ],
 } satisfies Prisma.CompanyWhereInput;
 
 @Injectable()
@@ -775,7 +796,7 @@ export class CompaniesService {
         gate,
         latestRound: null,
         citations: [],
-        indexable: hasProse(row) && !row.registryOnly,
+        indexable: hasProse(row) && !row.registryOnly && hasFunding(row, counted.totals),
         representation: null,
         viewerClaim: null,
         verticalSources: [],
@@ -815,7 +836,7 @@ export class CompaniesService {
       gate,
       latestRound,
       citations,
-      indexable: (!row.partnerOnly || hasProse(row)) && !row.registryOnly,
+      indexable: (!row.partnerOnly || hasProse(row)) && !row.registryOnly && hasFunding(row, counted.totals),
       ...representationOf(claims, viewer?.id),
       verticalSources: verticalSourcesOf(company, row),
     };

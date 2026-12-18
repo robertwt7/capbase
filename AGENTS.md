@@ -201,7 +201,9 @@ has one — a skeleton that `<Link>` prefetches and swaps in the same frame as t
   prefetch normally: their loading boundary sits above every API call.
 - **The accepted trade:** once the skeleton has streamed the status is fixed at 200, so a
   missing profile slug is a 200 with `noindex` (and the not-found title in the blocking head
-  for HTML-limited bots like Bingbot, because profile `generateMetadata` calls `notFound()`
+  for HTML-limited bots like Bingbot and Googlebot — `htmlLimitedBots` in `next.config.js` is
+  Next's default list plus Googlebot, so Google gets noindex and canonical without rendering —
+  because profile `generateMetadata` calls `notFound()`
   too), and a merged slug is a client redirect plus a 0s meta refresh — for every crawler,
   not only Googlebot.
 
@@ -537,7 +539,13 @@ self-canonical, any filter collapses to the bare URL. Company/firm stubs with no
 public prose are indexable and in the sitemap (`indexable` on `CompanyDetailResponse` /
 `InvestorDetailResponse`); bare stubs stay `noindex`. A thin register-only company
 (`Company.registryOnly`, see Database) is `noindex, follow` and out of the sitemap whatever its
-prose. Signed-out directories and search
+prose. So is a company with no funding on record — no approved round, no approved investor
+holding and no total raised (`HAS_FUNDING` / `hasFunding` in `companies.service.ts`, counted over
+every approved row so the rule never depends on the policy): to a search engine it is a name and
+a blurb, and hundreds of thousands of those likely dragged the whole site down in Google. It stays
+live for visitors. Company titles name the public counts ("Acme funding: 4 rounds, 12
+investors") and descriptions add the latest round, both skipping any section switched off for
+everyone. Signed-out directories and search
 still omit partner-only entities. Thin person/investor profiles render
 `noindex, follow` and leave the sitemap; the API owns that rule (`indexable` on the detail
 response, `PERSON_INDEX_MIN_ROLES` in `@repo/api`, the same filter in each `listSlugs`) — the
