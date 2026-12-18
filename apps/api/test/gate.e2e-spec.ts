@@ -219,7 +219,9 @@ describe('Read gate (e2e)', () => {
           name: names.partnerCo,
           description: S.poDescription,
           oneLiner: S.poOneLiner,
-          partnerFields: ['oneLiner', 'description', 'stage'],
+          // Some funding on record, so the stub with prose stays indexable.
+          totalRaisedUsd: 5_000_000n,
+          partnerFields: ['oneLiner', 'description', 'stage', 'totalRaisedUsd'],
           partnerOnly: true,
           externalSource: 'PARTNER',
           externalId: `${tag}-po`,
@@ -851,8 +853,17 @@ describe('Read gate (e2e)', () => {
       for (const slug of [slugs.publicCo, slugs.partnerCo, slugs.partnerCoBare]) {
         const before = await prisma.company.count({
           where: {
-            moderationStatus: 'APPROVED', mergedIntoId: null, slug: { lt: slug },
-            OR: [{ partnerOnly: false }, { oneLiner: { not: '' } }, { description: { not: '' } }],
+            moderationStatus: 'APPROVED', mergedIntoId: null, registryOnly: false, slug: { lt: slug },
+            AND: [
+              { OR: [{ partnerOnly: false }, { oneLiner: { not: '' } }, { description: { not: '' } }] },
+              {
+                OR: [
+                  { totalRaisedUsd: { gt: 0 } },
+                  { rounds: { some: { moderationStatus: 'APPROVED' } } },
+                  { investors: { some: { moderationStatus: 'APPROVED' } } },
+                ],
+              },
+            ],
           },
         });
         const { body } = await get(`/companies/sitemap?page=${Math.floor(before / SITEMAP_PAGE_SIZE)}`, 'signedOut');
