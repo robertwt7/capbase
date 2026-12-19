@@ -541,8 +541,11 @@ partner-only company/firm/fund/person, never a thin register-only company (`Comp
 and never a thin listing (`Company.thinProfile`: no funding beyond grants, e.g. grant-only or Form C
 without a raise; see Database), whatever its prose. The site was once indexed at ~400k URLs, ~330k
 of them stubs and grant listings, and Google stopped showing it; keep the indexed set small. They
-stay live for visitors. Company titles name the public counts ("Acme funding: 4 rounds, 12
-investors"), skipping any section switched off for everyone. Profile meta descriptions come from
+stay live for visitors. **IndexNow** (Bing and friends, not Google): `make indexnow` (`SINCE=7`,
+`DRY=1`; `scripts/indexnow.mjs`) posts the **live sitemap**'s URLs, so it only ever submits
+indexable pages; the key is public and served as `apps/web/public/<key>.txt`. Company titles
+name the public counts ("Acme funding: 4 rounds, 12 investors"), skipping any section switched
+off for everyone. Profile meta descriptions come from
 `lib/seo-description.ts` (one builder per entity: the page's own prose or a sentence from its
 facts, then counts and, for a company, the latest round, ≤ 160 characters, masked fields and
 switched-off sections skipped), because a source's stock one-liner ("UK company funded by Innovate

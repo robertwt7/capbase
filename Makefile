@@ -624,6 +624,12 @@ deploy-tls: ## [App/1 VPS] One-time Let's Encrypt cert bootstrap (needs DNS + po
 nginx-cloudflare-ips: ## [laptop] Regenerate nginx's Cloudflare real-IP ranges (commit the result)
 	@scripts/cloudflare-ips.sh
 
+# IndexNow (Bing, Yandex, Seznam, Naver; not Google). SINCE=N sends only URLs whose
+# sitemap lastmod is in the last N days; DRY=1 counts without sending.
+.PHONY: indexnow
+indexnow: ## [laptop] Submit the live sitemap to IndexNow (SINCE=7 for recent changes, DRY=1 to preview)
+	@node scripts/indexnow.mjs $(if $(SINCE),--since $(SINCE)) $(if $(DRY),--dry-run)
+
 .PHONY: deploy-secrets
 deploy-secrets: ## [VPS] Generate strong POSTGRES_PASSWORD / JWT_SECRET / ADMIN_PASSWORD into infra/env/all.env
 	@scripts/gen-secrets.sh
