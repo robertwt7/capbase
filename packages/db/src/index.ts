@@ -20,3 +20,4 @@ export * from './generated/prisma/client';
 export { toJsonValue, type JsonColumnValue } from './json';
 export { refreshDirectoryCounts, type DirectoryCountScope } from './directory-counts';
 export { refreshRegistryOnly, REGISTRY_SOURCES, REGISTRY_ONLY_SCHEMES, type RegistryOnlyScope } from './registry-only';
+export { refreshThinProfile, SUBSTANTIVE_SCHEMES, type ThinProfileScope } from './thin-profile';

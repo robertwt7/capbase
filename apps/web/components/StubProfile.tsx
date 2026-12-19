@@ -7,7 +7,7 @@ import { formatCount } from '@/lib/format';
 /**
  * A signed-out viewer's page for an entity only the licensed partner records
  * (`partnerOnly` on the API response): name, public prose, counts and a sign-in
- * panel. Company and firm stubs with prose are indexable; the API decides.
+ * panel. A stub is never indexed (`noindex, follow`); the API decides.
  */
 export function StubProfile({
   kind,

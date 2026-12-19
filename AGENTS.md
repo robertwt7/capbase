@@ -126,9 +126,9 @@ The generated files import the unified `radix-ui` package — rewrite those to t
   "Contributors can filter by stage", label from `FIELD_REGISTRY`); a sort in `locked.sorts` is
   left out of the sort Select. The API ignores both, so a crafted URL shows the unfiltered page. **`StubProfile`** is the signed-out page of a
   `partnerOnly` company/investor/fund/person (name, public prose where available, counts,
-  one sign-in panel). Company/firm stubs with prose are indexable and in the sitemap;
-  bare stubs, funds and people stay `noindex, follow`. The API decides. JSON-LD, metadata
-  descriptions and OG images skip masked fields too.
+  one sign-in panel). **No stub is indexed** (`noindex, follow`, out of the sitemap), prose or
+  not: to a crawler it is a name, partner text and a sign-in prompt. The API decides. JSON-LD,
+  metadata descriptions and OG images skip masked fields too.
 - **`Sheet`** (Radix Dialog) backs the small-screen nav drawer in `components/SiteNav.tsx`
   (`PrimaryNav` + `MobileNav`, both setting `aria-current`).
 - **`TurnstileField`** — the Cloudflare Turnstile challenge on register and every
@@ -533,11 +533,16 @@ sets `alternates.canonical` **and** `openGraph.url` together — Next merges met
 per key, and the root layout deliberately sets neither, so a page without it (auth, admin,
 404) emits no canonical rather than claiming to be `/`. Directory pages pass
 `directoryCanonical(base, searchParams)` (`lib/list-params.ts`): a bare `?page=N` is
-self-canonical, any filter collapses to the bare URL. Company/firm stubs with non-empty
-public prose are indexable and in the sitemap (`indexable` on `CompanyDetailResponse` /
-`InvestorDetailResponse`); bare stubs stay `noindex`. A thin register-only company
-(`Company.registryOnly`, see Database) is `noindex, follow` and out of the sitemap whatever its
-prose. Signed-out directories and search
+self-canonical, any filter collapses to the bare URL. **Only pages with public substance are
+indexed** (`indexable` on the detail response, the same rule as each `listSlugs`): never a
+partner-only company/firm/fund/person, never a thin register-only company (`Company.registryOnly`)
+and never a thin listing (`Company.thinProfile`: grant-only, Form C without a raise; see
+Database), whatever its prose. The site was once indexed at ~400k URLs, ~330k of them stubs and
+grant listings, and Google stopped showing it; keep the indexed set small. Profile meta
+descriptions come from `lib/seo-description.ts` (one builder per entity: the page's own prose or a
+sentence from its facts, then counts, ≤ 160 characters, masked fields and switched-off sections
+skipped), because a source's stock one-liner ("UK company funded by Innovate UK.") is short and
+shared by thousands of pages. Signed-out directories and search
 still omit partner-only entities. Thin person/investor profiles render
 `noindex, follow` and leave the sitemap; the API owns that rule (`indexable` on the detail
 response, `PERSON_INDEX_MIN_ROLES` in `@repo/api`, the same filter in each `listSlugs`) — the
@@ -698,8 +703,8 @@ inside the window, or the CONTRIBUTOR role). **Admins bypass everything** (`acce
    - **Entities** (fixed, `partnerVisible`) — a **partner-only entity** (`partnerOnly`; for
      people `identifierOnly`) is a stub signed out (name, the prose its field policy allows,
      counts, `partnerOnly: true`) and absent from signed-out directories and `/search`.
-     Company/firm stubs with prose are indexable and in the sitemap; bare stubs, funds and
-     people stay `noindex`. `indexable`, canonical and the sitemap never depend on the policy.
+     No stub is indexed or in the sitemap, prose or not. `indexable`, canonical and the sitemap
+     never depend on the policy.
 
 3. **Section-backed directory filters.** A `SECTION_REGISTRY` entry may carry `filter: { param, label
    }` — `companyRounds` → `round` (every financing criterion), `companyInvestors` → `investor`. The
@@ -1072,8 +1077,23 @@ refresh. Stored for the reason `holdingCount` is: the sitemap pages over every c
 `refreshRegistryOnly(db, scope?)` (`@repo/db` `registry-only.ts`) is the one set-based definition
 (writes only changed rows; an empty scope writes nothing). Jobs run the full form at the end of
 every `IngestService.run` (never failing it); the API runs it scoped
-(`refreshRegistryOnlySafely`, `admin/directory-counts.ts`) after `AdminService.moderate` (the row's
+(`refreshIndexFlagsSafely`, `admin/directory-counts.ts`) after `AdminService.moderate` (the row's
 company) and every company merge/unmerge. `make backfill-registry-only` (`-prod`) fills or re-runs it.
+
+**Thin profiles** (migration `company_thin_profile`, additive): `Company.thinProfile` (indexed
+`(moderationStatus, thinProfile, partnerOnly)`, the sitemap's filter) marks a company with no
+public substance beyond a listing: no APPROVED non-grant round, investor holding, acquisition,
+exit or change proposal, no `WIKIDATA`/`TICKER` identifier (`SUBSTANTIVE_SCHEMES`), and not
+contributed by a person (`externalSource` set). Grants, people and register entries do not count.
+It contains `registryOnly` and catches the CORDIS / Innovate UK / SBIR grant-only and Form C no-raise
+long tail (~227k rows locally, leaving ~17.6k companies in the sitemap). Same treatment as
+`registryOnly`: `noindex`, out of the sitemap (`SITEMAP_COMPANY` / `indexableCompany`).
+`refreshThinProfile(db, scope?)` (`@repo/db` `thin-profile.ts`) is the one definition and runs
+beside `refreshRegistryOnly` everywhere: the end of every ingest run, the API's
+`refreshIndexFlagsSafely` after a decision or merge, and `make backfill-registry-only` (`-prod`),
+which refreshes both flags. The migration only adds the column (default false = indexable): a full
+fill takes ~2 minutes on the full dataset, past the api container's boot-time healthcheck. A
+no-change full refresh takes ~5 s.
 
 **Ingestion routing and repair tables** (migration `company_repair`, additive, private — never
 served by any API): `CompanyIngestBinding` (`(source, sourceCompanyId)` → company or a hold, with

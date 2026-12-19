@@ -68,8 +68,8 @@ export interface FeaturedCompaniesResponse {
 }
 
 export interface CompanyDetailResponse {
-  /** Every public-record company, plus partner-only companies with non-empty
-   *  oneLiner or description. The sitemap uses the same rule. */
+  /** A public-record company with public substance (`indexing.ts`): never a
+   *  partner-only, register-only or thin profile. The sitemap uses the same rule. */
   indexable: boolean;
   /** Sections are already truncated per `gateLimit`. */
   company: Company;

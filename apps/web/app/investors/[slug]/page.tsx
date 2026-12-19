@@ -18,9 +18,9 @@ import { getInvestor } from '@/lib/data';
 import { countryName, formatCount, formatUsd } from '@/lib/format';
 import { isDisabled, sectionView } from '@/lib/gate';
 import { canonical } from '@/lib/metadata';
+import { investorDescription } from '@/lib/seo-description';
 import { investorBreadcrumbJsonLd, investorJsonLd } from '@/lib/schema';
 
-const DESCRIPTION_MAX = 160;
 
 export async function generateMetadata({
   params,
@@ -39,19 +39,8 @@ export async function generateMetadata({
     return { title: investor.name, robots: { index: false, follow: true } };
   }
 
-  // Withheld facts are blank in the payload, and skipped here explicitly too.
-  const shown = (field: string) => !isMasked(investor, field);
-  const facts = [
-    shown('type') && `${investor.type} investor`,
-    shown('hq') && investor.hq,
-    investor.portfolioCount > 0 ? `${formatCount(investor.portfolioCount)} portfolio companies` : null,
-    shown('assetsUsd') && investor.assetsUsd ? `${formatUsd(investor.assetsUsd)} in fund assets` : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  const prose = investor.partnerOnly ? investor.description ?? '' : facts || investor.description || '';
-  const description =
-    prose.length > DESCRIPTION_MAX ? `${prose.slice(0, DESCRIPTION_MAX - 1).trimEnd()}…` : prose;
+  // Built from the same masked fields and section views the page renders.
+  const description = investorDescription(investor);
 
   return {
     title: `${investor.name} — Portfolio & Profile`,

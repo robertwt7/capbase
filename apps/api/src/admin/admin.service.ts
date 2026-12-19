@@ -36,7 +36,7 @@ import {
   toJsonValue,
   type RevisableType,
 } from '../provenance/revision.util';
-import { refreshCountsSafely, refreshRegistryOnlySafely } from './directory-counts';
+import { refreshCountsSafely, refreshIndexFlagsSafely } from './directory-counts';
 import {
   DEFAULT_REJECTION_REASON,
   loadSubmissionNotice,
@@ -803,7 +803,7 @@ export class AdminService {
     const counts = mergeScopes(countsBefore, await this.countScope(type, id));
     if (counts) await refreshCountsSafely(this.prisma, counts, this.logger);
     const company = await this.companyOf(type, id);
-    if (company) await refreshRegistryOnlySafely(this.prisma, [company], this.logger);
+    if (company) await refreshIndexFlagsSafely(this.prisma, [company], this.logger);
     // Only once the decision has committed — and never awaited, so mail being
     // slow or down can't hold up, fail or roll back the moderation.
     if (shouldNotify(notice, status)) this.notifySubmitter(notice, status, note);

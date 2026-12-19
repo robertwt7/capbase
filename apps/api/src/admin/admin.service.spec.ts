@@ -1134,7 +1134,7 @@ describe('AdminService.moderate (investor proposal)', () => {
 describe('AdminService.moderate directory counts', () => {
   /** The id arrays each refresh statement was scoped to, by the table it updates. */
   const isRegistryOnly = (q: { sql: string }) => q.sql.includes('UPDATE "Company"');
-  /** The directory-count statements (the registry-only refresh is asserted apart). */
+  /** The directory-count statements (the indexing-flag refreshes are asserted apart). */
   const scoped = (calls: [{ sql: string; values: unknown[] }][]) =>
     calls
       .filter(([q]) => !isRegistryOnly(q))
@@ -1142,8 +1142,15 @@ describe('AdminService.moderate directory counts', () => {
         table: q.sql.includes('UPDATE "Person"') ? 'Person' : 'Investor',
         ids: q.values.filter(Array.isArray),
       }));
-  const registryRefreshes = (calls: [{ sql: string; values: unknown[] }][]) =>
-    calls.filter(([q]) => isRegistryOnly(q)).map(([q]) => q.values.filter(Array.isArray));
+  /** The scope of each company indexing-flag refresh, by flag: one registry-only
+   *  and one thin-profile statement per decision. */
+  const registryRefreshes = (calls: [{ sql: string; values: unknown[] }][]) => {
+    const flagRefreshes = calls.filter(([q]) => isRegistryOnly(q));
+    const thin = flagRefreshes.filter(([q]) => q.sql.includes('"thinProfile"')).map(([q]) => q.values.filter(Array.isArray));
+    const registry = flagRefreshes.filter(([q]) => !q.sql.includes('"thinProfile"')).map(([q]) => q.values.filter(Array.isArray));
+    expect(thin).toEqual(registry);
+    return registry;
+  };
 
   it("refreshes the role's person before and after, so a re-pointed role leaves its old person too", async () => {
     const { prisma } = makeRowPrisma({ id: 'x1', companyId: 'c1', personId: 'h-old', name: 'Jane Smith' }, {

@@ -512,13 +512,14 @@ describe('Read gate (e2e)', () => {
       expect(out.body.company.masked).toEqual(expect.arrayContaining(['hq', 'stage']));
       expect(out.body.company.masked).not.toContain('description');
       expect(out.body.company.masked).not.toContain('oneLiner');
-      expect(out.body.indexable).toBe(true);
+      // Never indexed: to a crawler a partner-only company is a stub.
+      expect(out.body.indexable).toBe(false);
       expect(out.body.company.identifiers).toBeUndefined();
 
       const locked = await get(`/companies/${slugs.partnerCo}`, 'locked');
       expect(locked.body.company.partnerOnly).toBeUndefined();
       expect(locked.body.company.description).toBe(S.poDescription);
-      expect(locked.body.indexable).toBe(true);
+      expect(locked.body.indexable).toBe(false);
     });
   });
 
@@ -623,9 +624,9 @@ describe('Read gate (e2e)', () => {
       expect(text(body)).toContain(S.personTitle);
     });
 
-    it('a partner-only firm is a stub signed out, indexable with a description', async () => {
+    it('a partner-only firm is a stub signed out, never indexed even with a description', async () => {
       const out = await get(`/investors/${slugs.partnerFirm}`, 'signedOut');
-      expect(out.body).toMatchObject({ partnerOnly: true, indexable: true, description: S.pfirmDescription, type: '', commitments: [], commitmentCount: 1 });
+      expect(out.body).toMatchObject({ partnerOnly: true, indexable: false, description: S.pfirmDescription, type: '', commitments: [], commitmentCount: 1 });
       expect(out.body.identifiers).toBeUndefined();
       const locked = await get(`/investors/${slugs.partnerFirm}`, 'locked');
       expect(locked.body.partnerOnly).toBeUndefined();
@@ -847,39 +848,35 @@ describe('Read gate (e2e)', () => {
   });
 
   describe('sitemap', () => {
-    it('lists public companies and prose stubs, never a bare stub', async () => {
+    it('lists public companies, never a partner-only stub (prose or not)', async () => {
       for (const slug of [slugs.publicCo, slugs.partnerCo, slugs.partnerCoBare]) {
         const before = await prisma.company.count({
           where: {
             moderationStatus: 'APPROVED', mergedIntoId: null, slug: { lt: slug },
-            OR: [{ partnerOnly: false }, { oneLiner: { not: '' } }, { description: { not: '' } }],
+            partnerOnly: false, registryOnly: false, thinProfile: false,
           },
         });
         const { body } = await get(`/companies/sitemap?page=${Math.floor(before / SITEMAP_PAGE_SIZE)}`, 'signedOut');
-        expect(body.some((entry: { slug: string }) => entry.slug === slug)).toBe(slug !== slugs.partnerCoBare);
+        expect(body.some((entry: { slug: string }) => entry.slug === slug)).toBe(slug === slugs.publicCo);
       }
     }, SITEMAP_TIMEOUT_MS);
 
-    it('lists a partner-only firm with prose', async () => {
+    it('never lists a partner-only firm, even with prose', async () => {
       const before = await prisma.investor.count({
         where: {
           moderationStatus: 'APPROVED', mergedIntoId: null, slug: { lt: slugs.partnerFirm },
+          partnerOnly: false,
           OR: [
-            {
-              partnerOnly: false,
-              OR: [
-                { holdings: { some: { moderationStatus: 'APPROVED', company: { moderationStatus: 'APPROVED', mergedIntoId: null } } } },
-                { funds: { some: { moderationStatus: 'APPROVED' } } },
-                { people: { some: { moderationStatus: 'APPROVED' } } },
-                { commitments: { some: { moderationStatus: 'APPROVED', fund: { moderationStatus: 'APPROVED' } } } },
-              ],
-            },
+            { holdings: { some: { moderationStatus: 'APPROVED', company: { moderationStatus: 'APPROVED', mergedIntoId: null } } } },
+            { funds: { some: { moderationStatus: 'APPROVED' } } },
+            { people: { some: { moderationStatus: 'APPROVED' } } },
+            { commitments: { some: { moderationStatus: 'APPROVED', fund: { moderationStatus: 'APPROVED' } } } },
             { AND: [{ description: { not: null } }, { NOT: { description: '' } }] },
           ],
         },
       });
       const { body } = await get(`/investors/sitemap?page=${Math.floor(before / SITEMAP_PAGE_SIZE)}`, 'signedOut');
-      expect(body.some((entry: { slug: string }) => entry.slug === slugs.partnerFirm)).toBe(true);
+      expect(body.some((entry: { slug: string }) => entry.slug === slugs.partnerFirm)).toBe(false);
     }, SITEMAP_TIMEOUT_MS);
   });
 

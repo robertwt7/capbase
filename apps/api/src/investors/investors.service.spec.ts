@@ -374,9 +374,13 @@ describe('InvestorsService', () => {
         expect((await service.findOne('sequoia-capital')).indexable).toBe(false);
       });
 
-      it.each([false, true])('indexes a description-only firm, partnerOnly=%s', async (partnerOnly) => {
+      it.each([
+        [false, true],
+        [true, false],
+      ])('a description-only firm, partnerOnly=%s, is indexable: %s', async (partnerOnly, indexable) => {
         findFirst.mockResolvedValue(investorRow({ description: 'Public prose', partnerOnly, partnerFields: ['description'] }));
-        expect((await service.findOne('sequoia-capital')).indexable).toBe(true);
+        // A partner-only firm is never indexed, for any viewer: to a crawler it is a stub.
+        expect((await service.findOne('sequoia-capital')).indexable).toBe(indexable);
       });
 
       it('is true for a firm with only a holding', async () => {
@@ -549,7 +553,8 @@ describe('InvestorsService', () => {
         hq: null,
         people: [],
         peopleCount: 12,
-        indexable: true,
+        // A stub is never indexed, even with public prose.
+        indexable: false,
         description: 'PARTNER-PROSE',
         citations: [],
       });
@@ -633,7 +638,7 @@ describe('InvestorsService', () => {
       findFirst.mockResolvedValue(investorRow());
       await service.findOne('sequoia-capital');
 
-      const where = (findMany.mock.calls[0]![0] as { where: { OR: unknown[] } }).where;
+      const where = (findMany.mock.calls[0]![0] as { where: { OR: unknown[]; partnerOnly: unknown } }).where;
       // The filter each detail count used, minus the firm-id key it adds.
       const counted = (m: jest.Mock, fk: string) => {
         const w = { ...((m.mock.calls[0] as unknown[])[0] as { where: Record<string, unknown> }).where };
@@ -641,16 +646,13 @@ describe('InvestorsService', () => {
         return w;
       };
       // A firm can't be indexable on a row its page doesn't show.
+      // Never a partner-only firm, whatever its prose.
+      expect(where.partnerOnly).toBe(false);
       expect(where.OR).toEqual([
-        {
-          partnerOnly: false,
-          OR: [
-            { holdings: { some: counted(relationCounts.holdings, 'investorId') } },
-            { funds: { some: counted(relationCounts.funds, 'managerId') } },
-            { people: { some: counted(relationCounts.people, 'investorId') } },
-            { commitments: { some: counted(relationCounts.commitments, 'investorId') } },
-          ],
-        },
+        { holdings: { some: counted(relationCounts.holdings, 'investorId') } },
+        { funds: { some: counted(relationCounts.funds, 'managerId') } },
+        { people: { some: counted(relationCounts.people, 'investorId') } },
+        { commitments: { some: counted(relationCounts.commitments, 'investorId') } },
         { AND: [{ description: { not: null } }, { NOT: { description: '' } }] },
       ]);
     });

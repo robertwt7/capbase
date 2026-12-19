@@ -15,8 +15,8 @@ import { getFund } from '@/lib/data';
 import { formatCount, formatDate, formatPct, formatPctRange, formatUsd } from '@/lib/format';
 import { isDisabled, sectionView } from '@/lib/gate';
 import { canonical } from '@/lib/metadata';
+import { fundDescription } from '@/lib/seo-description';
 
-const DESCRIPTION_MAX = 160;
 
 export async function generateMetadata({
   params,
@@ -32,19 +32,8 @@ export async function generateMetadata({
   // A partner-only fund is a stub for a signed-out viewer: never indexed.
   if (fund.partnerOnly) return { title: fund.name, robots: { index: false, follow: true } };
 
-  // Withheld facts are blank in the payload, and skipped here explicitly too.
-  const shown = (field: string) => !isMasked(fund, field);
-  const facts = [
-    shown('strategy') && fund.strategy ? `${fund.strategy} fund` : 'Private fund',
-    `managed by ${fund.manager.name}`,
-    shown('vintageYear') && fund.vintageYear ? `vintage ${fund.vintageYear}` : null,
-    shown('closedUsd') && fund.closedUsd ? `${formatUsd(fund.closedUsd)} closed` : null,
-    detail.commitmentCount > 0 ? `${formatCount(detail.commitmentCount)} LP commitments` : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  const description =
-    facts.length > DESCRIPTION_MAX ? `${facts.slice(0, DESCRIPTION_MAX - 1).trimEnd()}…` : facts;
+  // Built from the same masked fields and section views the page renders.
+  const description = fundDescription(detail);
 
   return {
     title: `${fund.name} — Fund Profile`,

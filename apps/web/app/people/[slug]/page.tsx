@@ -16,9 +16,9 @@ import { getPerson } from '@/lib/data';
 import { formatCount } from '@/lib/format';
 import { isDisabled, sectionView } from '@/lib/gate';
 import { canonical } from '@/lib/metadata';
+import { personDescription } from '@/lib/seo-description';
 import { personBreadcrumbJsonLd, personJsonLd } from '@/lib/schema';
 
-const DESCRIPTION_MAX = 160;
 
 /** The organisation a role hangs off, as one shape whichever side it came from. */
 function org(role: PersonRole): { name: string; href: string | null; domain: string } {
@@ -58,18 +58,8 @@ export async function generateMetadata({
   // A partner person is a stub for a signed-out viewer: never indexed.
   if (person.partnerOnly) return { title: person.name, robots: { index: false, follow: true } };
 
-  const orgs = [...new Set(person.roles.map((r) => org(r).name))].slice(0, 3);
-  const facts = [
-    `${formatCount(person.roleCount)} ${person.roleCount === 1 ? 'role' : 'roles'}`,
-    person.companyCount > 0
-      ? `${formatCount(person.companyCount)} ${person.companyCount === 1 ? 'company' : 'companies'}`
-      : null,
-    orgs.join(', ') || null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  const description =
-    facts.length > DESCRIPTION_MAX ? `${facts.slice(0, DESCRIPTION_MAX - 1).trimEnd()}…` : facts;
+  // Built from the same section view the page renders.
+  const description = personDescription(person);
 
   return {
     title: `${person.name} — Roles & Companies`,

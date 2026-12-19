@@ -10,7 +10,7 @@ import {
   type InvestorType,
   type RegisterScheme,
 } from '@repo/api';
-import { Prisma, refreshDirectoryCounts, refreshRegistryOnly, toJsonValue } from '@repo/db';
+import { Prisma, refreshDirectoryCounts, refreshRegistryOnly, refreshThinProfile, toJsonValue } from '@repo/db';
 import { deriveVerticals } from '@repo/api/domain/vertical-map';
 
 import { PrismaService } from '../prisma/prisma.service';
@@ -652,6 +652,15 @@ export class IngestService {
     } catch (err) {
       this.logger.error(`Registry-only refresh failed: ${String(err)}`);
       Sentry.captureException(err, { tags: { ingest: 'registry-only' } });
+    }
+    // The other indexing flag: a run can create grant-only companies, or lift one
+    // with an equity round, a holding or a Wikidata identifier.
+    try {
+      const thin = await refreshThinProfile(this.prisma);
+      this.logger.log(`Thin-profile flag: ${thin} companies updated`);
+    } catch (err) {
+      this.logger.error(`Thin-profile refresh failed: ${String(err)}`);
+      Sentry.captureException(err, { tags: { ingest: 'thin-profile' } });
     }
   }
 

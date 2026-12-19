@@ -371,6 +371,13 @@ model Company {
   /// the reason `Investor.holdingCount` is: the sitemap pages over every company.
   /// Default false keeps a row indexable until the refresh has run.
   registryOnly  Boolean  @default(false)
+  /// A profile with no public substance beyond a listing: no APPROVED non-grant
+  /// round, investor holding, acquisition, exit or approved edit, no Wikidata or
+  /// ticker identifier, and not contributed by a person (`externalSource` set).
+  /// The CORDIS / Innovate UK / SBIR grant-only and Form C no-raise long tail. Such a
+  /// profile is `noindex` and left out of the sitemap, like `registryOnly` (which
+  /// it contains). Stored and refreshed set-based (`refreshThinProfile`, @repo/db).
+  thinProfile   Boolean  @default(false)
 
   /// Set when an admin merged this row into another. The row is KEPT, not
   /// deleted: its slug still redirects, and its (externalSource, externalId)
@@ -412,6 +419,8 @@ model Company {
   @@index([partnerOnly])
   /// The sitemap and its count: APPROVED, not registry-only.
   @@index([moderationStatus, registryOnly])
+  /// The sitemap and its count: APPROVED, public record, not thin.
+  @@index([moderationStatus, thinProfile, partnerOnly])
   /// Admin queue: one status, newest first, cursor on (createdAt, id).
   @@index([moderationStatus, createdAt, id])
   /// Admin queue for a decided status, newest decision first.

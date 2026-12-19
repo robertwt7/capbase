@@ -249,19 +249,21 @@ const shuffled = <T>(items: readonly T[], random = Math.random): T[] => {
   return out;
 };
 
-/** Non-empty stored prose, matching the sitemap's SQL (ingest already trims it). */
-const hasProse = (row: { oneLiner: string; description: string }): boolean =>
-  row.oneLiner !== '' || row.description !== '';
-
-/** Every public-record company, plus partner-only companies with public prose —
- *  minus thin register-only profiles (`registryOnly`: a Companies House /
- *  SIRENE / Brønnøysund row holding nothing else). The detail response's
- *  `indexable` applies the same rule. */
+/** Public-record companies with public substance (`indexing.ts`): never a
+ *  partner-only stub (a name, partner prose and a sign-in prompt to a crawler),
+ *  a thin register-only profile (`registryOnly`) or a listing with nothing else
+ *  (`thinProfile`: grant-only, Form C without a raise). `indexableCompany` is
+ *  the same rule for the detail response. */
 const SITEMAP_COMPANY = {
   ...PUBLIC_COMPANY,
+  partnerOnly: false,
   registryOnly: false,
-  OR: [{ partnerOnly: false }, { oneLiner: { not: '' } }, { description: { not: '' } }],
+  thinProfile: false,
 } satisfies Prisma.CompanyWhereInput;
+
+/** SITEMAP_COMPANY, read off a loaded row. Never depends on the viewer. */
+const indexableCompany = (row: { partnerOnly: boolean; registryOnly: boolean; thinProfile: boolean }): boolean =>
+  !row.partnerOnly && !row.registryOnly && !row.thinProfile;
 
 @Injectable()
 export class CompaniesService {
@@ -775,7 +777,7 @@ export class CompaniesService {
         gate,
         latestRound: null,
         citations: [],
-        indexable: hasProse(row) && !row.registryOnly,
+        indexable: false,
         representation: null,
         viewerClaim: null,
         verticalSources: [],
@@ -815,7 +817,7 @@ export class CompaniesService {
       gate,
       latestRound,
       citations,
-      indexable: (!row.partnerOnly || hasProse(row)) && !row.registryOnly,
+      indexable: indexableCompany(row),
       ...representationOf(claims, viewer?.id),
       verticalSources: verticalSourcesOf(company, row),
     };

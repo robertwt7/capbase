@@ -122,8 +122,8 @@ export interface InvestorDetailResponse extends InvestorSummary {
   /** Roles with a focus on record (0–2), public like every count. */
   focusCount: number;
   /** Whether search engines should index this profile (`indexing.ts`). The
-   *  sitemap lists exactly the investors for whom this is true, including a
-   *  partner-only firm with a non-empty description. */
+   *  sitemap lists exactly the investors for whom this is true. Never a
+   *  partner-only firm. */
   indexable: boolean;
   /** The viewer's gate: each section above holds `gateLimit` rows, while every
    *  count (`portfolioCount`, `peopleCount`, …) covers all of them. */

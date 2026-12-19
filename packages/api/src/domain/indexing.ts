@@ -3,15 +3,15 @@
 // bar on its own as data arrives. The API applies this; the web only reads
 // `indexable` off the detail response.
 //
-// Every public-record company is indexable; a partner-only company needs a
-// non-empty oneLiner or description. Except a thin register-only profile
-// (`Company.registryOnly`, refreshed by @repo/db `refreshRegistryOnly`): a row a
-// company register created (Companies House, SIRENE, Brønnøysund) with no
-// approved round, person, investor, deal, exit, diversity signal or edit, and no
-// identifier beyond the registers, LEI and domain — any of those lifts it. An investor needs a non-empty description
-// (partner-only stubs included), or a public-record profile with at least one
-// portfolio holding, named fund, officer or commitment. People and funds use
-// the rules below.
+// No partner-only entity is ever indexable: signed out it is a stub (a name,
+// partner prose and a sign-in prompt), and ~250k of those once made up most of
+// the sitemap. A public-record company is indexable unless it is a thin
+// register-only profile (`Company.registryOnly`, @repo/db `refreshRegistryOnly`)
+// or a thin listing (`Company.thinProfile`, @repo/db `refreshThinProfile`: no
+// approved non-grant round, holding, acquisition, exit or edit, no Wikidata or
+// ticker identifier, not contributed by a person). A public-record investor
+// needs a non-empty description, or at least one portfolio holding, named fund,
+// officer or commitment. People and funds use the rules below.
 
 /** A person needs this many public roles — or a Wikidata identifier. */
 export const PERSON_INDEX_MIN_ROLES = 2;

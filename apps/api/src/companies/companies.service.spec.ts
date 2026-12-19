@@ -70,6 +70,7 @@ function dbCompany(overrides: Record<string, unknown> = {}) {
     partnerFields: [] as string[],
     partnerOnly: false,
     registryOnly: false,
+    thinProfile: false,
     rounds: [makeRound(1), makeRound(2), makeRound(3), makeRound(4)],
     people: [makePerson(1), makePerson(2), makePerson(3)],
     investors: [] as Record<string, unknown>[],
@@ -395,32 +396,37 @@ describe('CompaniesService.getCompanyDetail (contribution gating)', () => {
       expect(res.company.identifiers).toBeUndefined();
       expect(res.citations).toEqual([]);
       expect(res.access.totals.people).toBe(3);
-      expect(res.indexable).toBe(true);
+      expect(res.indexable).toBe(false);
       expect(res.company.masked).not.toContain('description');
       expect(res.company.masked).not.toContain('oneLiner');
       expect(JSON.stringify(res)).not.toContain('Helia Payments');
     });
 
     it.each([
-      ['', '', false],
-      ['Only a lead', '', true],
-      ['', 'Only an about', true],
-    ])('indexes a partner stub by stored prose (%s, %s)', async (oneLiner, description, indexable) => {
+      ['', ''],
+      ['Only a lead', ''],
+      ['', 'Only an about'],
+    ])('never indexes a partner-only company, whatever its prose (%s, %s)', async (oneLiner, description) => {
       build(dbCompany({ partnerOnly: true, oneLiner, description }));
-      expect((await service.getCompanyDetail('helia')).indexable).toBe(indexable);
-      expect((await service.getCompanyDetail('helia', user)).indexable).toBe(indexable);
+      expect((await service.getCompanyDetail('helia')).indexable).toBe(false);
+      expect((await service.getCompanyDetail('helia', user)).indexable).toBe(false);
     });
 
     it.each([
-      [false, false, true],
-      [false, true, false],
-      [true, false, true],
-      [true, true, false],
-    ])('a register-only profile is noindex (partnerOnly %s, registryOnly %s)', async (partnerOnly, registryOnly, indexable) => {
-      build(dbCompany({ partnerOnly, registryOnly, oneLiner: 'A lead', description: 'An about' }));
-      expect((await service.getCompanyDetail('helia')).indexable).toBe(indexable);
-      expect((await service.getCompanyDetail('helia', user)).indexable).toBe(indexable);
-    });
+      [false, false, false, true],
+      [false, true, false, false],
+      [false, false, true, false],
+      [false, true, true, false],
+      [true, false, false, false],
+    ])(
+      'indexes only a public-record company that is neither register-only nor thin (partnerOnly %s, registryOnly %s, thinProfile %s)',
+      async (partnerOnly, registryOnly, thinProfile, indexable) => {
+        build(dbCompany({ partnerOnly, registryOnly, thinProfile, oneLiner: 'A lead', description: 'An about' }));
+        // The same answer for every viewer: indexing never depends on who asks.
+        expect((await service.getCompanyDetail('helia')).indexable).toBe(indexable);
+        expect((await service.getCompanyDetail('helia', user)).indexable).toBe(indexable);
+      },
+    );
 
     it('never gives a signed-in viewer the stub', async () => {
       build({ ...partnerCompany(), partnerOnly: true });
@@ -468,9 +474,8 @@ describe('CompaniesService.listSlugs (sitemap feed)', () => {
     const entries = await service.listSlugs();
 
     expect(findMany).toHaveBeenCalledWith({
-      // Partner-only companies with public prose are indexable too; thin
-      // register-only profiles are not.
-      where: { moderationStatus: 'APPROVED', mergedIntoId: null, registryOnly: false, OR: [{ partnerOnly: false }, { oneLiner: { not: '' } }, { description: { not: '' } }] },
+      // Public-record companies only, and neither register-only nor thin.
+      where: { moderationStatus: 'APPROVED', mergedIntoId: null, partnerOnly: false, registryOnly: false, thinProfile: false },
       select: { slug: true, updatedAt: true },
       orderBy: { slug: 'asc' },
       skip: 0,

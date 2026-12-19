@@ -327,7 +327,7 @@ backfill-directory-counts: ## Recompute the /people and /investors sort counts (
 	cd apps/jobs && node dist/backfill-directory-counts.js
 
 .PHONY: backfill-registry-only
-backfill-registry-only: ## Flag thin register-only companies (noindex, out of the sitemap; no network; re-runnable)
+backfill-registry-only: ## Recompute the company indexing flags, registry-only + thin profile (noindex, out of the sitemap; no network; re-runnable)
 	yarn workspace jobs build
 	cd apps/jobs && node dist/backfill-registry-only.js
 
@@ -509,7 +509,7 @@ backfill-directory-counts-prod: ## [VPS] Recompute the directory sort counts ins
 	$(COMPOSE_STACK) run --rm jobs node apps/jobs/dist/backfill-directory-counts.js
 
 .PHONY: backfill-registry-only-prod
-backfill-registry-only-prod: ## [VPS] Flag thin register-only companies inside the deployed jobs container
+backfill-registry-only-prod: ## [VPS] Recompute the company indexing flags (registry-only + thin profile) inside the deployed jobs container
 	$(COMPOSE_STACK) run --rm jobs node apps/jobs/dist/backfill-registry-only.js
 
 .PHONY: merge-candidates-prod

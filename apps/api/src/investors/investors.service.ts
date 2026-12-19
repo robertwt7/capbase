@@ -98,21 +98,18 @@ const HAS_DESCRIPTION = {
   AND: [{ description: { not: null } }, { NOT: { description: '' } }],
 } satisfies Prisma.InvestorWhereInput;
 
-/** Public prose makes any firm indexable, including a partner-only stub.
- *  Otherwise a public-record firm needs a holding, fund, officer or commitment.
- *  `findOne` uses the same description and relation counts for robots metadata. */
+/** A public-record firm with public prose, a holding, fund, officer or
+ *  commitment. Never a partner-only stub: to a crawler that is a name, partner
+ *  prose and a sign-in prompt. `findOne` uses the same description and relation
+ *  counts for robots metadata. */
 const INDEXABLE_INVESTOR = {
   ...PUBLIC_INVESTOR,
+  partnerOnly: false,
   OR: [
-    {
-      partnerOnly: false,
-      OR: [
-        { holdings: { some: PUBLIC_HOLDINGS } },
-        { funds: { some: PUBLIC_FUNDS } },
-        { people: { some: PUBLIC_OFFICERS } },
-        { commitments: { some: PUBLIC_LP_COMMITMENTS } },
-      ],
-    },
+    { holdings: { some: PUBLIC_HOLDINGS } },
+    { funds: { some: PUBLIC_FUNDS } },
+    { people: { some: PUBLIC_OFFICERS } },
+    { commitments: { some: PUBLIC_LP_COMMITMENTS } },
     HAS_DESCRIPTION,
   ],
 } satisfies Prisma.InvestorWhereInput;
@@ -466,7 +463,7 @@ export class InvestorsService {
         citations: [],
         focus: null,
         focusCount,
-        indexable: Boolean(row.description),
+        indexable: false,
         access,
         gate,
       };
@@ -539,12 +536,12 @@ export class InvestorsService {
       focusCount,
       // INDEXABLE_INVESTOR, read off the counts this response already carries.
       indexable:
-        Boolean(row.description) ||
-        (!row.partnerOnly &&
-          (summary.portfolioCount > 0 ||
-            row._count.funds > 0 ||
-            row._count.people > 0 ||
-            row._count.commitments > 0)),
+        !row.partnerOnly &&
+        (Boolean(row.description) ||
+          summary.portfolioCount > 0 ||
+          row._count.funds > 0 ||
+          row._count.people > 0 ||
+          row._count.commitments > 0),
       access,
       gate,
     };
@@ -599,10 +596,10 @@ export class InvestorsService {
   }
 
   /**
-   * Every INDEXABLE investor slug, for the web sitemap. Most of the Form ADV
-   * universe is a name and an address; those profiles stay public but
-   * `noindex`, and join the sitemap on their own once public prose, a holding, fund,
-   * officer or commitment arrives.
+   * Every INDEXABLE investor slug, for the web sitemap. A public-record firm
+   * with only a name and an address, and every partner-only firm, stays public
+   * but `noindex`; a public-record firm joins the sitemap on its own once public
+   * prose, a holding, fund, officer or commitment arrives.
    */
   /** One `SITEMAP_PAGE_SIZE` page, by slug: a unique, stable order, so a row
    *  updated between two page reads can neither repeat nor go missing. */

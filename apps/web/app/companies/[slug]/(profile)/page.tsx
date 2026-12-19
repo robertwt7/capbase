@@ -35,6 +35,7 @@ import {
   signedPct,
 } from '@/lib/format';
 import { canonical } from '@/lib/metadata';
+import { companyDescription } from '@/lib/seo-description';
 import { companyBreadcrumbJsonLd, companyJsonLd } from '@/lib/schema';
 import { getSavedStatus } from '@/lib/watchlist';
 
@@ -44,7 +45,6 @@ import { ProposeChangeMenu } from '../ProposeChangeMenu';
 const panel = 'grid gap-px overflow-hidden rounded-[10px] border border-line bg-line';
 const cell = 'bg-surface';
 
-const DESCRIPTION_MAX = 160;
 
 export async function generateMetadata({
   params,
@@ -64,23 +64,8 @@ export async function generateMetadata({
     return { title: company.name, robots: { index: false, follow: true } };
   }
 
-  // A withheld fact is blank in the payload; each one is skipped explicitly
-  // anyway, so the description can never state a masked value.
-  const shown = (field: string) => !isMasked(company, field);
-  const prose =
-    (shown('oneLiner') && company.oneLiner) || (shown('description') && company.description) || '';
-  const facts = [
-    prose.replace(/\.$/, ''),
-    shown('founded') && foundedYear(company.founded) && `Founded ${company.founded}`,
-    shown('hq') && company.hq,
-    shown('totalRaisedUsd') && company.totalRaisedUsd > 0
-      ? `${formatUsd(company.totalRaisedUsd)} raised`
-      : null,
-  ]
-    .filter(Boolean)
-    .join(' · ');
-  const description =
-    facts.length > DESCRIPTION_MAX ? `${facts.slice(0, DESCRIPTION_MAX - 1).trimEnd()}…` : facts;
+  // Built from the same masked fields and section views the page renders.
+  const description = companyDescription(result);
 
   return {
     title: `${company.name} — Funding, Investors & Profile`,
