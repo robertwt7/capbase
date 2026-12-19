@@ -219,7 +219,9 @@ describe('Read gate (e2e)', () => {
           name: names.partnerCo,
           description: S.poDescription,
           oneLiner: S.poOneLiner,
-          partnerFields: ['oneLiner', 'description', 'stage'],
+          // Funded and with prose: only being partner-only keeps it out of the index.
+          totalRaisedUsd: 5_000_000n,
+          partnerFields: ['oneLiner', 'description', 'stage', 'totalRaisedUsd'],
           partnerOnly: true,
           externalSource: 'PARTNER',
           externalId: `${tag}-po`,

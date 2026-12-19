@@ -428,6 +428,11 @@ describe('CompaniesService.getCompanyDetail (contribution gating)', () => {
       },
     );
 
+    it('keeps a partner stub with prose but no funding out of the index', async () => {
+      build(dbCompany({ partnerOnly: true, totalRaisedUsd: 0n, rounds: [], investors: [] }));
+      expect((await service.getCompanyDetail('helia')).indexable).toBe(false);
+    });
+
     it('never gives a signed-in viewer the stub', async () => {
       build({ ...partnerCompany(), partnerOnly: true });
       const res = await service.getCompanyDetail('helia', user);

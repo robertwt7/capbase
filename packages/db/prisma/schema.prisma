@@ -371,8 +371,8 @@ model Company {
   /// the reason `Investor.holdingCount` is: the sitemap pages over every company.
   /// Default false keeps a row indexable until the refresh has run.
   registryOnly  Boolean  @default(false)
-  /// A profile with no public substance beyond a listing: no APPROVED non-grant
-  /// round, investor holding, acquisition, exit or approved edit, no Wikidata or
+  /// A profile with no public substance beyond a listing: no total raised, no APPROVED
+  /// non-grant round, investor holding, acquisition, exit or approved edit, no Wikidata or
   /// ticker identifier, and not contributed by a person (`externalSource` set).
   /// The CORDIS / Innovate UK / SBIR grant-only and Form C no-raise long tail. Such a
   /// profile is `noindex` and left out of the sitemap, like `registryOnly` (which

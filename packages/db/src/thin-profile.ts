@@ -14,15 +14,16 @@ export interface ThinProfileScope {
 /**
  * Recompute `Company.thinProfile`: a company with no public substance beyond a
  * listing. A company is substantive (not thin) when any of these holds:
- * contributed by a person (`externalSource` null), an APPROVED non-grant
- * round, investor holding, acquisition, exit or change proposal, or an
- * identifier in `SUBSTANTIVE_SCHEMES`. Grants alone, people alone and a
+ * contributed by a person (`externalSource` null), a total raised (grants are
+ * never counted in it), an APPROVED non-grant round, investor holding,
+ * acquisition, exit or change proposal, or an identifier in
+ * `SUBSTANTIVE_SCHEMES`. Grants alone, people alone and a
  * register entry do not count: for a signed-out visitor (and a crawler) the
  * page would be a name, a stock sentence and a sign-in prompt. Any of those
  * facts lifts the flag on the next refresh.
  *
- * Migration `company_thin_profile` restates this predicate for the initial
- * fill. One set-based UPDATE that writes only rows whose value changed, so a
+ * Migration `company_thin_profile` only adds the column (default false, i.e.
+ * indexable); the first run of this function fills it. One set-based UPDATE that writes only rows whose value changed, so a
  * re-run on unchanged data writes 0. Returns the number of rows written.
  */
 export async function refreshThinProfile(db: Db, scope?: ThinProfileScope): Promise<number> {
@@ -45,6 +46,7 @@ function thinProfileSql(ids: string[] | null): Prisma.Sql {
         SELECT t.id,
                NOT (
                     t."externalSource" IS NULL
+                 OR t."totalRaisedUsd" > 0
                  OR ${approved('FundingRound', Prisma.sql`AND x."kind" <> 'Grant'`)}
                  OR ${approved('InvestorHolding')}
                  OR ${approved('AcquisitionDeal')}

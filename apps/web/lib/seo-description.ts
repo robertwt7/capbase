@@ -25,7 +25,7 @@ import type {
 
 import { isMasked } from '@/components/Masked';
 
-import { countryName, formatCount, formatUsd, foundedYear } from './format';
+import { countryName, formatCount, formatUsd, foundedYear, isUndisclosedRound } from './format';
 import { isDisabled, sectionView } from './gate';
 
 /** Search engines show about this much; longer is cut in the snippet. */
@@ -156,11 +156,29 @@ export function companyDescription(detail: CompanyDetailResponse): string {
     acquisitions > 0 && plural(acquisitions, 'acquisition'),
   ].filter((p): p is string => Boolean(p));
 
+  // `latestRound` is already null when the rounds section is switched off.
+  const latest = detail.latestRound;
+  const latestLine =
+    latest && !isUndisclosedRound(latest.stage) && `Latest round: ${squash(latest.stage)} (${latest.date.slice(0, 4)})`;
+
   return composeDescription(lead, [
     profile,
     records.length > 0 && `${upperFirst(listJoin(records))} on record`,
+    latestLine,
     TAIL.company,
   ]);
+}
+
+/** "Acme funding: 4 rounds, 12 investors" says what the page holds; with neither
+ *  count (or both sections switched off) the generic title. */
+export function companyTitle(detail: CompanyDetailResponse): string {
+  const { company, access } = detail;
+  const rounds = sectionCount(detail, 'companyRounds', access.totals.rounds);
+  const investors = sectionCount(detail, 'companyInvestors', access.totals.investors);
+  const counts = [rounds > 0 && plural(rounds, 'round'), investors > 0 && plural(investors, 'investor')]
+    .filter((p): p is string => Boolean(p))
+    .join(', ');
+  return counts ? `${company.name} funding: ${counts}` : `${company.name} — Funding, Investors & Profile`;
 }
 
 /** How a firm of each type is named in a sentence ("… is a venture capital firm"). */

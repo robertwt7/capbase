@@ -35,7 +35,7 @@ import {
   signedPct,
 } from '@/lib/format';
 import { canonical } from '@/lib/metadata';
-import { companyDescription } from '@/lib/seo-description';
+import { companyDescription, companyTitle } from '@/lib/seo-description';
 import { companyBreadcrumbJsonLd, companyJsonLd } from '@/lib/schema';
 import { getSavedStatus } from '@/lib/watchlist';
 
@@ -59,17 +59,15 @@ export async function generateMetadata({
   // not-found title there rather than later in the body.
   if (!result) notFound();
   const { company } = result;
-  // Bare partner-only stubs stay out of the index; the API owns the rule.
+  // Partner-only stubs stay out of the index; the API owns the rule.
   if (company.partnerOnly && !result.indexable) {
     return { title: company.name, robots: { index: false, follow: true } };
   }
 
   // Built from the same masked fields and section views the page renders.
-  const description = companyDescription(result);
-
   return {
-    title: `${company.name} — Funding, Investors & Profile`,
-    description,
+    title: companyTitle(result),
+    description: companyDescription(result),
     ...canonical(`/companies/${slug}`),
     ...(!result.indexable && { robots: { index: false, follow: true } }),
   };

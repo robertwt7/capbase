@@ -201,7 +201,9 @@ has one — a skeleton that `<Link>` prefetches and swaps in the same frame as t
   prefetch normally: their loading boundary sits above every API call.
 - **The accepted trade:** once the skeleton has streamed the status is fixed at 200, so a
   missing profile slug is a 200 with `noindex` (and the not-found title in the blocking head
-  for HTML-limited bots like Bingbot, because profile `generateMetadata` calls `notFound()`
+  for HTML-limited bots like Bingbot and Googlebot — `htmlLimitedBots` in `next.config.js` is
+  Next's default list plus Googlebot, so Google gets noindex and canonical without rendering —
+  because profile `generateMetadata` calls `notFound()`
   too), and a merged slug is a client redirect plus a 0s meta refresh — for every crawler,
   not only Googlebot.
 
@@ -536,13 +538,15 @@ per key, and the root layout deliberately sets neither, so a page without it (au
 self-canonical, any filter collapses to the bare URL. **Only pages with public substance are
 indexed** (`indexable` on the detail response, the same rule as each `listSlugs`): never a
 partner-only company/firm/fund/person, never a thin register-only company (`Company.registryOnly`)
-and never a thin listing (`Company.thinProfile`: grant-only, Form C without a raise; see
-Database), whatever its prose. The site was once indexed at ~400k URLs, ~330k of them stubs and
-grant listings, and Google stopped showing it; keep the indexed set small. Profile meta
-descriptions come from `lib/seo-description.ts` (one builder per entity: the page's own prose or a
-sentence from its facts, then counts, ≤ 160 characters, masked fields and switched-off sections
-skipped), because a source's stock one-liner ("UK company funded by Innovate UK.") is short and
-shared by thousands of pages. Signed-out directories and search
+and never a thin listing (`Company.thinProfile`: no funding beyond grants, e.g. grant-only or Form C
+without a raise; see Database), whatever its prose. The site was once indexed at ~400k URLs, ~330k
+of them stubs and grant listings, and Google stopped showing it; keep the indexed set small. They
+stay live for visitors. Company titles name the public counts ("Acme funding: 4 rounds, 12
+investors"), skipping any section switched off for everyone. Profile meta descriptions come from
+`lib/seo-description.ts` (one builder per entity: the page's own prose or a sentence from its
+facts, then counts and, for a company, the latest round, ≤ 160 characters, masked fields and
+switched-off sections skipped), because a source's stock one-liner ("UK company funded by Innovate
+UK.") is short and shared by thousands of pages. Signed-out directories and search
 still omit partner-only entities. Thin person/investor profiles render
 `noindex, follow` and leave the sitemap; the API owns that rule (`indexable` on the detail
 response, `PERSON_INDEX_MIN_ROLES` in `@repo/api`, the same filter in each `listSlugs`) — the
@@ -1082,8 +1086,8 @@ company) and every company merge/unmerge. `make backfill-registry-only` (`-prod`
 
 **Thin profiles** (migration `company_thin_profile`, additive): `Company.thinProfile` (indexed
 `(moderationStatus, thinProfile, partnerOnly)`, the sitemap's filter) marks a company with no
-public substance beyond a listing: no APPROVED non-grant round, investor holding, acquisition,
-exit or change proposal, no `WIKIDATA`/`TICKER` identifier (`SUBSTANTIVE_SCHEMES`), and not
+public substance beyond a listing: no total raised (grants never count towards it), no APPROVED
+non-grant round, investor holding, acquisition, exit or change proposal, no `WIKIDATA`/`TICKER` identifier (`SUBSTANTIVE_SCHEMES`), and not
 contributed by a person (`externalSource` set). Grants, people and register entries do not count.
 It contains `registryOnly` and catches the CORDIS / Innovate UK / SBIR grant-only and Form C no-raise
 long tail (~227k rows locally, leaving ~17.6k companies in the sitemap). Same treatment as
